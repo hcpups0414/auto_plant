@@ -1,0 +1,747 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>植物燈控制板電路說明</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+/* Layout: single reading column on "schematic paper"; each functional block = one section with a drawing + notes, mirroring the frames on sheet P1 */
+:root{
+  --paper:#f6f7f2; --sheet:#fdfdf9; --ink:#1d2433; --muted:#5d6577; --rule:#d9dccf;
+  --wire:#1f8a3b; --net:#1f4fd1; --part:#b3261e; --frame:#8a6d1f; --tint:#eef2e6;
+  --f-head:"Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif;
+  --f-body:"Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif;
+  --f-mono:"JetBrains Mono",ui-monospace,Consolas,monospace;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --paper:#13161c; --sheet:#1a1e26; --ink:#e6e8ee; --muted:#9aa1b2; --rule:#2c3240;
+  --wire:#4cc46c; --net:#7ea2ff; --part:#ff7a6e; --frame:#d6b25a; --tint:#1f2530; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --paper:#13161c; --sheet:#1a1e26; --ink:#e6e8ee; --muted:#9aa1b2; --rule:#2c3240;
+  --wire:#4cc46c; --net:#7ea2ff; --part:#ff7a6e; --frame:#d6b25a; --tint:#1f2530; color-scheme:dark}
+
+body{background:var(--paper);color:var(--ink);font-family:var(--f-body);line-height:1.75;font-size:16px}
+.wrap{max-width:880px;margin:0 auto;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:40px 64px;display:flex;flex-direction:column;gap:48px}
+header{display:flex;flex-direction:column;gap:12px}
+.eyebrow{font-family:var(--f-mono);font-size:12px;letter-spacing:.08em;color:var(--muted);text-transform:uppercase}
+h1{font-family:var(--f-head);font-weight:900;font-size:clamp(28px,5vw,40px);line-height:1.25;margin:0;text-wrap:balance}
+h2{font-family:var(--f-head);font-weight:700;font-size:24px;margin:0;text-wrap:balance;display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
+h2 .chip{font-family:var(--f-mono);font-size:12px;font-weight:600;color:var(--frame);border:1px solid var(--frame);padding:1px 8px;border-radius:3px;letter-spacing:.04em}
+h3{font-size:17px;margin:0}
+p{margin:0;max-width:65ch}
+.lead{font-size:17px;color:var(--muted)}
+section{display:flex;flex-direction:column;gap:16px}
+.mono,code{font-family:var(--f-mono);font-size:.88em}
+.net{font-family:var(--f-mono);color:var(--net);font-weight:600;font-size:.88em}
+.pt{font-family:var(--f-mono);color:var(--part);font-weight:600;font-size:.88em}
+.sheet{background:var(--sheet);border:1px solid var(--rule);border-radius:6px;padding:16px;overflow-x:auto}
+.sheet svg{display:block;width:100%;height:auto;min-width:560px}
+.cap{font-size:13px;color:var(--muted)}
+ul{margin:0;padding-left:1.2em;display:flex;flex-direction:column;gap:6px;max-width:65ch}
+.formula{font-family:var(--f-mono);background:var(--tint);border-left:3px solid var(--wire);padding:10px 14px;font-size:14px;overflow-x:auto;white-space:nowrap}
+.tbl{overflow-x:auto;border:1px solid var(--rule);border-radius:6px;background:var(--sheet)}
+table{border-collapse:collapse;width:100%;font-size:14px;min-width:560px}
+th,td{text-align:left;padding:8px 12px;border-bottom:1px solid var(--rule);vertical-align:top}
+th{font-weight:700;color:var(--muted);font-size:12px;letter-spacing:.06em}
+tr:last-child td{border-bottom:0}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px}
+.note{border:1px dashed var(--frame);border-radius:6px;padding:14px 16px;display:flex;flex-direction:column;gap:8px}
+.note h3{color:var(--frame)}
+/* svg styling via tokens */
+svg text{font-family:var(--f-mono);font-size:12px;fill:var(--ink)}
+svg .w{stroke:var(--wire);stroke-width:2;fill:none}
+svg .sig{stroke:var(--net);stroke-width:1.6;fill:none;stroke-dasharray:5 4}
+svg .p{stroke:var(--part);stroke-width:2;fill:none}
+svg .pf{stroke:var(--part);stroke-width:2;fill:var(--sheet)}
+svg .blk{stroke:var(--part);stroke-width:2;fill:var(--sheet)}
+svg .fr{stroke:var(--frame);stroke-width:1.2;fill:none;stroke-dasharray:6 4}
+svg .lbl{fill:var(--net);font-weight:600}
+svg .pl{fill:var(--part);font-weight:600}
+svg .mu{fill:var(--muted);font-size:11px}
+svg .t{font-family:var(--f-head);font-size:14px;font-weight:700}
+svg .dot{fill:var(--wire)}
+svg .gnd{stroke:var(--ink);stroke-width:1.6;fill:none}
+.bom table{min-width:720px}
+.bom td{font-size:13px}
+.bom td.num{text-align:right;font-family:var(--f-mono)}
+.mu2{font-size:12px;color:var(--muted)}
+.tag{display:inline-block;font-size:12px;font-weight:600;padding:0 8px;border-radius:3px;border:1px solid;white-space:nowrap}
+.tag.ext{color:var(--part);border-color:var(--part)}
+.tag.bas{color:var(--wire);border-color:var(--wire)}
+.tag.hand{color:var(--frame);border-color:var(--frame)}
+.stats{display:flex;flex-wrap:wrap;gap:24px}
+.stats div{display:flex;flex-direction:column}
+.stats b{font-family:var(--f-mono);font-size:28px;line-height:1.2}
+.stats span{font-size:13px;color:var(--muted)}
+</style>
+
+<div class="wrap">
+<header>
+  <span class="eyebrow">plant · Schematic1 · P1–P2 · PCB1</span>
+  <h1>植物燈控制板電路說明</h1>
+  <p class="lead">這塊板子用 USB-C PD 充電器供電：向充電器要 12V，一路降壓成 3.3V 給 ESP32-S3，一路用定電流驅動 LED 燈條（ESP32 用 PWM 調亮度）。另外可以開關一顆 12V 風扇和一顆 12V 抽水馬達、用超音波霧化片噴水霧，並用 AHT20 量溫濕度、用探針偵測水箱有沒有水。</p>
+</header>
+
+<section>
+  <h2>系統總覽</h2>
+  <div class="sheet">
+    <svg viewBox="0 0 1040 720" role="img" aria-label="系統方塊圖">
+      <!-- USB data -->
+      <path class="sig" d="M85 150 V24 H760 V60"/>
+      <text x="300" y="18" class="lbl">USB_DP / USB_DN（D+ / D−）</text>
+      <!-- CC -->
+      <path class="sig" d="M70 210 V270"/><path class="sig" d="M100 210 V270"/>
+      <text x="108" y="245" class="lbl">CC1/CC2</text>
+      <!-- VBUS -->
+      <path class="w" d="M150 180 H360 M360 95 V655 M360 95 H430 M360 290 H430 M360 415 H430 M360 535 H430 M360 655 H430"/>
+      <circle class="dot" cx="360" cy="535" r="4"/>
+      <circle class="dot" cx="360" cy="180" r="4"/><circle class="dot" cx="360" cy="290" r="4"/><circle class="dot" cx="360" cy="415" r="4"/>
+      <text x="200" y="172" class="lbl">VBUS 12V</text>
+      <!-- 3V3 -->
+      <path class="w" d="M570 95 H640"/>
+      <text x="580" y="87" class="lbl">3V3</text>
+      <!-- outputs -->
+      <path class="w" d="M570 290 H660"/><text x="580" y="282" class="lbl">LED_A/K</text>
+      <path class="w" d="M570 415 H660"/><text x="580" y="407" class="lbl">FAN_DRV</text>
+      <path class="w" d="M570 535 H660"/><text x="580" y="527" class="lbl">MIST_DRV</text>
+      <path class="w" d="M570 655 H660"/><text x="580" y="647" class="lbl">PUMP_DRV</text>
+      <!-- control signals -->
+      <path class="sig" d="M700 200 V235 H500 V260"/>
+      <text x="560" y="228" class="lbl">LED_PWM (IO4)</text>
+      <path class="sig" d="M780 200 V360 H500 V385"/>
+      <text x="600" y="353" class="lbl">FAN_EN (IO6)</text>
+      <path class="sig" d="M815 200 V480 H500 V505"/>
+      <text x="600" y="473" class="lbl">MIST_PWM (IO7) 108–110kHz</text>
+      <path class="sig" d="M850 200 V600 H500 V625"/>
+      <text x="600" y="593" class="lbl">PUMP_EN (IO15)</text>
+      <!-- I2C + water -->
+      <path class="sig" d="M860 85 H900"/><text x="864" y="77" class="lbl">I2C</text>
+      <path class="sig" d="M860 190 H900"/><text x="864" y="182" class="lbl">IO1/2</text>
+      <!-- PG -->
+      <path class="sig" d="M150 300 H190 V700 H1020 V140 H860"/>
+      <text x="400" y="694" class="lbl">PD_PG (IO5)：電壓到位通知</text>
+      <!-- blocks -->
+      <rect class="blk" x="20" y="150" width="130" height="60" rx="4"/>
+      <text x="35" y="176" class="t">USB-C 接頭</text><text x="35" y="196" class="mu">J1</text>
+      <rect class="blk" x="20" y="270" width="130" height="60" rx="4"/>
+      <text x="35" y="296" class="t">CH224Q</text><text x="35" y="316" class="mu">U2 PD 誘騙</text>
+      <rect class="blk" x="430" y="65" width="140" height="60" rx="4"/>
+      <text x="445" y="91" class="t">TPS563201</text><text x="445" y="111" class="mu">U3 降壓 → 3.3V</text>
+      <rect class="blk" x="640" y="60" width="220" height="140" rx="4"/>
+      <text x="655" y="88" class="t">ESP32-S3</text><text x="655" y="108" class="mu">U1 WROOM-1 N16R8</text>
+      <text x="655" y="150" class="mu">RESET：SW1 + R7/C11</text><text x="655" y="170" class="mu">BOOT：SW2 → IO0</text>
+      <rect class="blk" x="900" y="60" width="100" height="60" rx="4"/>
+      <text x="910" y="86" class="t">AHT20</text><text x="910" y="106" class="mu">J6 外接</text>
+      <rect class="blk" x="900" y="160" width="100" height="60" rx="4"/>
+      <text x="910" y="186" class="t">水位探針</text><text x="910" y="206" class="mu">J5 外接</text>
+      <rect class="blk" x="430" y="260" width="140" height="60" rx="4"/>
+      <text x="445" y="286" class="t">PT4115</text><text x="445" y="306" class="mu">U4 LED 定電流</text>
+      <rect class="blk" x="660" y="260" width="140" height="60" rx="4"/>
+      <text x="675" y="286" class="t">LED 燈條</text><text x="675" y="306" class="mu">J2 XH 2P 約 667mA</text>
+      <rect class="blk" x="430" y="385" width="140" height="60" rx="4"/>
+      <text x="445" y="411" class="t">AO3400A</text><text x="445" y="431" class="mu">Q1 風扇開關</text>
+      <rect class="blk" x="660" y="385" width="140" height="60" rx="4"/>
+      <text x="675" y="411" class="t">風扇</text><text x="675" y="431" class="mu">J3 12V 0.5A</text>
+      <rect class="blk" x="430" y="505" width="140" height="60" rx="4"/>
+      <text x="445" y="531" class="t">L3 + Q2</text><text x="445" y="551" class="mu">超音波驅動</text>
+      <rect class="blk" x="660" y="505" width="140" height="60" rx="4"/>
+      <text x="675" y="531" class="t">霧化片</text><text x="675" y="551" class="mu">J4 108–110kHz</text>
+      <rect class="blk" x="430" y="625" width="140" height="60" rx="4"/>
+      <text x="445" y="651" class="t">AO3400A</text><text x="445" y="671" class="mu">Q3 馬達開關</text>
+      <rect class="blk" x="660" y="625" width="140" height="60" rx="4"/>
+      <text x="675" y="651" class="t">抽水馬達</text><text x="675" y="671" class="mu">J7 12V 0.5A</text>
+    </svg>
+  </div>
+  <p class="cap">綠色實線是電源，藍色虛線是訊號。方塊和原理圖上的十個框一一對應。</p>
+  <div class="tbl"><table>
+    <thead><tr><th>網路</th><th>從</th><th>到</th><th>用途</th></tr></thead>
+    <tbody>
+      <tr><td class="net">VBUS</td><td>J1 USB-C</td><td>U3、U4、U2、風扇 J3、霧化 L3、馬達 J7</td><td>PD 協商後約 12V 的主電源</td></tr>
+      <tr><td class="net">3V3</td><td>U3 TPS563201</td><td>U1、J6（AHT20）、R3、R7、R10、R11</td><td>ESP32 與上拉電阻的 3.3V 電源</td></tr>
+      <tr><td class="net">CC1 / CC2</td><td>J1</td><td>U2 CH224Q</td><td>和充電器做 PD 協商</td></tr>
+      <tr><td class="net">USB_DP / USB_DN</td><td>J1</td><td>U1 IO20 / IO19</td><td>ESP32-S3 原生 USB，可直接燒錄與序列埠</td></tr>
+      <tr><td class="net">PD_PG</td><td>U2 PG</td><td>U1 IO5</td><td>告訴 ESP32 12V 已經要到</td></tr>
+      <tr><td class="net">LED_PWM</td><td>U1 IO4</td><td>U4 DIM</td><td>PWM 調光，低電位關燈</td></tr>
+      <tr><td class="net">EN</td><td>R7 / C11 / SW1</td><td>U1 EN</td><td>上電延遲與手動重置</td></tr>
+      <tr><td class="net">FAN_EN</td><td>U1 IO6</td><td>Q1 閘極（經 R8）</td><td>高電位開風扇</td></tr>
+      <tr><td class="net">FAN_DRV</td><td>J3 pin2</td><td>Q1 D、D2</td><td>風扇負端，由 Q1 接地</td></tr>
+      <tr><td class="net">PUMP_EN</td><td>U1 IO15</td><td>Q3 閘極（經 R16）</td><td>高電位開抽水馬達</td></tr>
+      <tr><td class="net">PUMP_DRV</td><td>J7 pin2</td><td>Q3 D、D3</td><td>馬達負端，由 Q3 接地</td></tr>
+      <tr><td class="net">I2C_SDA / I2C_SCL</td><td>U1 IO8 / IO18</td><td>J6 排針 → AHT20 模組</td><td>讀取溫濕度</td></tr>
+      <tr><td class="net">MIST_PWM</td><td>U1 IO7</td><td>Q2 閘極（經 R12）</td><td>108–110kHz PWM 驅動霧化片</td></tr>
+      <tr><td class="net">MIST_DRV</td><td>L3</td><td>Q2 D、J4 霧化片</td><td>諧振後的高壓交流</td></tr>
+      <tr><td class="net">WATER_DRV / WATER_SENSE</td><td>U1 IO1 / IO2</td><td>J5 排針 → 外接探針</td><td>偵測水箱有沒有水</td></tr>
+      <tr><td class="net">BOOT</td><td>SW2</td><td>U1 IO0</td><td>按住再重置，進入下載模式</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section>
+  <h2>USB-C PD 輸入 <span class="chip">USB-C PD (CH224Q)</span></h2>
+  <div class="sheet">
+    <svg viewBox="0 0 760 250" role="img" aria-label="USB-C 與 CH224Q 電路">
+      <rect class="blk" x="30" y="40" width="110" height="170" rx="4"/>
+      <text x="45" y="64" class="t">J1</text><text x="45" y="84" class="mu">TYPE-C-31-M-12</text>
+      <path class="w" d="M140 70 H300"/><text x="150" y="62" class="lbl">VBUS</text>
+      <path class="sig" d="M140 140 H420"/><text x="150" y="132" class="lbl">CC1 / CC2</text>
+      <path class="sig" d="M140 190 H260"/><text x="150" y="182" class="lbl">D+ / D− → ESP32</text>
+      <!-- caps on VBUS -->
+      <circle class="dot" cx="220" cy="70" r="3.5"/><circle class="dot" cx="270" cy="70" r="3.5"/>
+      <path class="w" d="M220 70 V92 M270 70 V92 M220 104 V118 M270 104 V118"/>
+      <path class="p" d="M208 92 H232 M208 104 H232 M258 92 H282 M258 104 H282"/>
+      <path class="gnd" d="M210 118 H230 M214 123 H226 M218 128 H222 M260 118 H280 M264 123 H276 M268 128 H272"/>
+      <text x="180" y="100" class="pl">C2</text><text x="290" y="100" class="pl">C1</text>
+      <text x="174" y="114" class="mu">10uF</text><text x="290" y="114" class="mu">1uF</text>
+      <path class="w" d="M300 70 H420"/>
+      <rect class="blk" x="420" y="45" width="130" height="120" rx="4"/>
+      <text x="435" y="70" class="t">U2 CH224Q</text>
+      <text x="435" y="95" class="mu">VHV  ← VBUS</text><text x="435" y="145" class="mu">CC1/CC2</text>
+      <!-- CFG1 -->
+      <path class="w" d="M550 110 H640 V130"/><text x="560" y="104" class="lbl">CFG1</text>
+      <path class="p" d="M632 130 h16 v40 h-16 z"/><text x="656" y="150" class="pl">R2 24k</text>
+      <path class="w" d="M640 170 V185"/><path class="gnd" d="M630 185 H650 M634 190 H646 M638 195 H642"/>
+      <!-- PG -->
+      <path class="w" d="M550 70 H700"/><text x="560" y="64" class="lbl">PD_PG → IO5</text>
+      <circle class="dot" cx="700" cy="70" r="3.5"/>
+      <path class="p" d="M692 20 h16 v40 h-16 z"/><path class="w" d="M700 60 V70"/>
+      <text x="640" y="34" class="pl">R3 10k</text><text x="712" y="16" class="lbl">3V3</text>
+    </svg>
+  </div>
+  <ul>
+    <li><span class="pt">U2 CH224Q</span> 透過 CC 線向充電器要電壓。要多少由 <span class="net">CFG1</span> 對地的 <span class="pt">R2 24kΩ</span> 決定，這個值對應 <b>12V</b>。</li>
+    <li>要到電壓後，<span class="net">PD_PG</span>（開汲極輸出）會拉低。<span class="pt">R3 10kΩ</span> 把它上拉到 3V3，ESP32 從 IO5 讀到低電位就知道 12V 已經就緒，再開燈。</li>
+    <li><span class="pt">C1 1uF</span>、<span class="pt">C2 10uF</span> 是 VBUS 進板後的第一道去耦電容。</li>
+    <li>USB-C 正反插的兩組 D+/D− 已並聯，接到 ESP32-S3 的原生 USB（IO19 = D−、IO20 = D+），不需要 USB 轉序列晶片。</li>
+  </ul>
+</section>
+
+<section>
+  <h2>3.3V 降壓電源 <span class="chip">3.3V BUCK (TPS563201)</span></h2>
+  <div class="sheet">
+    <svg viewBox="0 0 760 260" role="img" aria-label="TPS563201 降壓電路">
+      <text x="20" y="134" class="lbl">VBUS</text>
+      <path class="w" d="M60 130 H150"/>
+      <path class="w" d="M110 130 V165 H150"/><circle class="dot" cx="110" cy="130" r="3.5"/>
+      <rect class="blk" x="150" y="95" width="130" height="100" rx="4"/>
+      <text x="162" y="118" class="t">U3</text><text x="162" y="136" class="mu">TPS563201</text>
+      <text x="155" y="160" class="mu">VIN</text><text x="155" y="178" class="mu">EN</text>
+      <text x="240" y="120" class="mu">BST</text><text x="245" y="152" class="mu">SW</text><text x="243" y="186" class="mu">FB</text>
+      <path class="gnd" d="M205 195 V210 M195 210 H215 M199 215 H211 M203 220 H207"/>
+      <!-- BST cap -->
+      <path class="w" d="M280 115 H300 V80 H330"/><path class="p" d="M330 68 V92 M342 68 V92"/>
+      <path class="w" d="M342 80 H370 V148"/><text x="318" y="60" class="pl">C5 100nF</text>
+      <!-- SW to L -->
+      <path class="w" d="M280 148 H390"/><circle class="dot" cx="370" cy="148" r="3.5"/>
+      <text x="300" y="166" class="lbl">SW_3V3</text>
+      <path class="p" d="M390 148 a10 10 0 0 1 20 0 a10 10 0 0 1 20 0 a10 10 0 0 1 20 0"/>
+      <text x="392" y="128" class="pl">L2 3.3uH</text>
+      <path class="w" d="M450 148 H700"/><text x="660" y="140" class="lbl">3V3</text>
+      <!-- R4/R5 divider -->
+      <circle class="dot" cx="500" cy="148" r="3.5"/>
+      <path class="w" d="M500 148 V160"/><path class="p" d="M492 160 h16 v34 h-16 z"/>
+      <text x="458" y="182" class="pl">R4</text><text x="516" y="182" class="mu">33k</text>
+      <path class="w" d="M500 194 V212"/><circle class="dot" cx="500" cy="203" r="3.5"/>
+      <path class="w" d="M500 203 H300 V182 H280"/><text x="330" y="198" class="lbl">FB_3V3</text>
+      <path class="p" d="M492 212 h16 v26 h-16 z"/>
+      <text x="458" y="232" class="pl">R5</text><text x="516" y="232" class="mu">10k</text>
+      <path class="gnd" d="M500 238 V244 M490 244 H510 M494 249 H506 M498 254 H502"/>
+      <!-- C6 C7 -->
+      <circle class="dot" cx="590" cy="148" r="3.5"/><circle class="dot" cx="640" cy="148" r="3.5"/>
+      <path class="w" d="M590 148 V176 M640 148 V176 M590 188 V200 M640 188 V200"/>
+      <path class="p" d="M578 176 H602 M578 188 H602 M628 176 H652 M628 188 H652"/>
+      <path class="gnd" d="M580 200 H600 M584 205 H596 M588 210 H592 M630 200 H650 M634 205 H646 M638 210 H642"/>
+      <text x="560" y="230" class="pl">C6 C7 22uF ×2</text>
+    </svg>
+  </div>
+  <ul>
+    <li><span class="pt">U3 TPS563201</span> 是同步降壓晶片，把 12V 降到 3.3V。<span class="net">EN</span> 直接接 VBUS，有電就啟動。</li>
+    <li><span class="pt">C5 100nF</span> 是自舉電容，提供上管 MOSFET 的閘極驅動電壓。</li>
+    <li><span class="pt">L2 3.3uH</span> 加上 <span class="pt">C6、C7 22uF</span> 組成輸出濾波。</li>
+    <li>輸出電壓由 <span class="pt">R4</span>/<span class="pt">R5</span> 分壓設定（TPS563201 的回授基準是 0.768V）：</li>
+  </ul>
+  <div class="formula">V<sub>OUT</sub> = 0.768 V × (1 + R4 / R5) = 0.768 × (1 + 33k / 10k) ≈ 3.30 V</div>
+</section>
+
+<section>
+  <h2>LED 定電流驅動 <span class="chip">LED DRIVER (PT4115)</span></h2>
+  <div class="sheet">
+    <svg viewBox="0 0 760 290" role="img" aria-label="PT4115 LED 驅動電路">
+      <text x="20" y="64" class="lbl">VBUS</text>
+      <path class="w" d="M60 60 H560"/>
+      <!-- input caps -->
+      <circle class="dot" cx="90" cy="60" r="3.5"/><circle class="dot" cx="130" cy="60" r="3.5"/><circle class="dot" cx="170" cy="60" r="3.5"/>
+      <path class="w" d="M90 60 V84 M130 60 V84 M170 60 V84 M90 96 V108 M130 96 V108 M170 96 V108"/>
+      <path class="p" d="M78 84 H102 M78 96 H102 M118 84 H142 M118 96 H142 M158 84 H182 M158 96 H182"/>
+      <path class="gnd" d="M80 108 H100 M84 113 H96 M88 118 H92 M120 108 H140 M124 113 H136 M128 118 H132 M160 108 H180 M164 113 H176 M168 118 H172"/>
+      <text x="70" y="140" class="pl">C8 C3 C4</text><text x="70" y="156" class="mu">10uF 10uF 100nF</text>
+      <!-- R1 sense -->
+      <circle class="dot" cx="300" cy="60" r="3.5"/>
+      <path class="w" d="M300 60 V75"/><path class="p" d="M292 75 h16 v40 h-16 z"/>
+      <text x="316" y="92" class="pl">R1</text><text x="316" y="108" class="mu">150mΩ</text>
+      <path class="w" d="M300 115 V210 H230 M300 140 H420"/><circle class="dot" cx="300" cy="140" r="3.5"/>
+      <text x="340" y="134" class="lbl">LED_A</text>
+      <!-- U4 -->
+      <rect class="blk" x="110" y="170" width="120" height="90" rx="4"/>
+      <text x="122" y="192" class="t">U4 PT4115</text>
+      <text x="198" y="198" class="mu">VIN</text><text x="194" y="214" class="mu">CSN</text>
+      <text x="115" y="226" class="mu">DIM</text><text x="204" y="244" class="mu">SW</text>
+      <path class="w" d="M245 60 V194 H230"/><circle class="dot" cx="245" cy="60" r="3.5"/>
+      <!-- DIM -->
+      <path class="w" d="M110 222 H40"/><text x="30" y="214" class="lbl">LED_PWM ← IO4</text>
+      <circle class="dot" cx="70" cy="222" r="3.5"/>
+      <path class="w" d="M70 222 V232"/><path class="p" d="M62 232 h16 v30 h-16 z"/>
+      <path class="gnd" d="M70 262 V268 M60 268 H80 M64 273 H76 M68 278 H72"/><text x="84" y="282" class="mu">R6 4.7k</text>
+      <!-- LED string -->
+      <rect class="blk" x="420" y="120" width="120" height="60" rx="4"/>
+      <text x="432" y="144" class="t">LED 燈條</text><text x="432" y="164" class="mu">J2 外接</text>
+      <path class="w" d="M480 180 V215 H560"/><text x="490" y="208" class="lbl">LED_K</text>
+      <!-- L1 vertical -->
+      <path class="p" d="M560 215 a10 10 0 0 1 20 0 a10 10 0 0 1 20 0 a10 10 0 0 1 20 0"/>
+      <text x="566" y="196" class="pl">L1 47uH</text>
+      <path class="w" d="M620 215 H660 V240 H230"/>
+      <circle class="dot" cx="660" cy="215" r="3.5"/>
+      <text x="380" y="258" class="lbl">LED_SW</text>
+      <!-- D1 -->
+      <path class="w" d="M660 215 V150"/><path class="pf" d="M648 150 L672 150 L660 130 Z"/><path class="p" d="M646 128 H674"/>
+      <path class="w" d="M660 128 V60 H560"/>
+      <text x="680" y="146" class="pl">D1 SS34</text>
+    </svg>
+  </div>
+  <ul>
+    <li><span class="pt">U4 PT4115</span> 是降壓型 LED 定電流晶片。電流方向：VBUS → <span class="pt">R1</span> → LED 燈條（<span class="net">LED_A</span> → <span class="net">LED_K</span>）→ <span class="pt">L1</span> → SW。</li>
+    <li>晶片在 CSN 腳量 <span class="pt">R1</span> 兩端的壓差，維持在 0.1V，所以燈條電流固定：</li>
+  </ul>
+  <div class="formula">I<sub>LED</sub> = 0.1 V / R1 = 0.1 / 0.15 Ω ≈ 667 mA　（R1 功耗 0.667² × 0.15 ≈ 67 mW）</div>
+  <ul>
+    <li>內部開關關閉時，<span class="pt">D1 SS34</span>（蕭特基二極體）讓 <span class="pt">L1</span> 的電流繞回 VBUS 繼續流。</li>
+    <li><span class="pt">C8、C3 10uF</span> 和 <span class="pt">C4 100nF</span> 是 PT4115 的輸入電容（即圖 5），吸收開關造成的尖峰電流。</li>
+    <li><span class="net">LED_PWM</span> 接 DIM 腳，ESP32 用 PWM 調亮度。<span class="pt">R6 4.7kΩ</span> 下拉，ESP32 開機前或重置時 DIM 為低電位，燈保持關閉。</li>
+  </ul>
+</section>
+
+<section>
+  <h2>ESP32-S3 主控與按鍵 <span class="chip">ESP32 S3 · RESET</span></h2>
+  <div class="grid2">
+    <div class="sheet">
+      <svg viewBox="0 0 340 220" role="img" aria-label="重置電路" style="min-width:0">
+        <text x="140" y="18" class="lbl">3V3</text>
+        <path class="w" d="M150 24 V36"/><path class="p" d="M142 36 h16 v40 h-16 z"/>
+        <text x="166" y="60" class="pl">R7 10k</text>
+        <path class="w" d="M150 76 V110 H300"/><circle class="dot" cx="150" cy="110" r="3.5"/>
+        <text x="250" y="102" class="lbl">EN → U1</text>
+        <path class="w" d="M90 110 H150"/><circle class="dot" cx="90" cy="110" r="3.5"/>
+        <path class="w" d="M90 110 V140 M90 152 V170"/><path class="p" d="M78 140 H102 M78 152 H102"/>
+        <text x="20" y="150" class="pl">C11 1uF</text>
+        <path class="gnd" d="M80 170 H100 M84 175 H96 M88 180 H92"/>
+        <path class="w" d="M210 110 V140"/><circle class="dot" cx="210" cy="110" r="3.5"/>
+        <path class="p" d="M210 140 L228 128 M210 140 V146 M210 158 V170"/><circle class="dot" cx="210" cy="152" r="0"/>
+        <text x="232" y="150" class="pl">SW1</text>
+        <path class="gnd" d="M200 170 H220 M204 175 H216 M208 180 H212"/>
+      </svg>
+    </div>
+    <div class="sheet">
+      <svg viewBox="0 0 340 220" role="img" aria-label="BOOT 與去耦電容" style="min-width:0">
+        <text x="20" y="40" class="lbl">IO0</text>
+        <path class="w" d="M50 36 H130 V70"/><text x="70" y="28" class="lbl">BOOT</text>
+        <path class="p" d="M130 70 L148 58 M130 82 V96"/><text x="152" y="80" class="pl">SW2</text>
+        <path class="gnd" d="M120 96 H140 M124 101 H136 M128 106 H132"/>
+        <text x="20" y="150" class="lbl">3V3</text>
+        <path class="w" d="M50 146 H300"/>
+        <circle class="dot" cx="200" cy="146" r="3.5"/><circle class="dot" cx="260" cy="146" r="3.5"/>
+        <path class="w" d="M200 146 V164 M260 146 V164 M200 176 V188 M260 176 V188"/>
+        <path class="p" d="M188 164 H212 M188 176 H212 M248 164 H272 M248 176 H272"/>
+        <path class="gnd" d="M190 188 H210 M194 193 H206 M198 198 H202 M250 188 H270 M254 193 H266 M258 198 H262"/>
+        <text x="150" y="216" class="pl">C9 10uF</text><text x="240" y="216" class="pl">C10 100nF</text>
+      </svg>
+    </div>
+  </div>
+  <ul>
+    <li><span class="pt">U1 ESP32-S3-WROOM-1-N16R8</span>：16MB Flash、8MB PSRAM，內建 Wi-Fi／BLE 天線。<span class="pt">C9 10uF</span>、<span class="pt">C10 100nF</span> 放在 3V3 腳旁去耦。</li>
+    <li><b>重置</b>：<span class="pt">R7 10k</span> + <span class="pt">C11 1uF</span> 讓 EN 在上電後約 10ms（τ = 10k × 1µF）才拉高，確保電源穩定再開機。按 <span class="pt">SW1</span> 把 EN 拉到地即重置。</li>
+    <li><b>下載模式</b>：按住 <span class="pt">SW2</span>（IO0 接地），再按一下 SW1 重置，ESP32 會進入 USB 下載模式。平常 IO0 由內部上拉維持高電位，正常開機。</li>
+    <li>使用中的 IO：<span class="net">IO4</span> LED_PWM 輸出、<span class="net">IO5</span> PD_PG 輸入、<span class="net">IO6</span> FAN_EN 輸出、<span class="net">IO7</span> MIST_PWM 輸出、<span class="net">IO15</span> PUMP_EN 輸出、<span class="net">IO1/IO2</span> 水位偵測、<span class="net">IO8/IO18</span> I2C（AHT20）、<span class="net">IO19/IO20</span> USB、<span class="net">IO0</span> BOOT。其餘 IO 還沒用，可再接例如土壤濕度感測器；I2C 上也能再掛其他 I2C 感測器。</li>
+  </ul>
+</section>
+
+<section>
+  <h2>風扇開關 <span class="chip">FAN 12V</span></h2>
+  <div class="sheet">
+    <svg viewBox="0 0 760 290" role="img" aria-label="風扇開關電路">
+      <text x="20" y="44" class="lbl">VBUS 12V</text>
+      <path class="w" d="M60 50 H340"/>
+      <circle class="dot" cx="200" cy="50" r="3.5"/>
+      <path class="w" d="M200 50 V82 M200 104 V170"/>
+      <path class="p" d="M188 82 H212"/><path class="pf" d="M188 104 L212 104 L200 84 Z"/>
+      <text x="120" y="92" class="pl">D2</text><text x="120" y="108" class="mu">SS14</text>
+      <path class="w" d="M340 50 V82 M340 138 V200"/>
+      <circle class="pf" cx="340" cy="110" r="28"/><text x="333" y="115" class="pl">M</text>
+      <text x="382" y="104" class="pl">J3 風扇</text><text x="382" y="120" class="mu">12V 0.5A（XH 2P）</text>
+      <path class="w" d="M200 170 H340"/><circle class="dot" cx="340" cy="170" r="3.5"/>
+      <text x="230" y="164" class="lbl">FAN_DRV</text>
+      <rect class="blk" x="300" y="200" width="80" height="44" rx="4"/>
+      <text x="310" y="219" class="pl">Q1</text><text x="310" y="235" class="mu">AO3400A</text>
+      <text x="386" y="214" class="mu">D 上 / S 下 / G 左</text>
+      <path class="w" d="M340 244 V256"/><path class="gnd" d="M330 256 H350 M334 261 H346 M338 266 H342"/>
+      <path class="w" d="M60 222 H190 M230 222 H300"/>
+      <text x="20" y="214" class="lbl">FAN_EN ← IO6</text>
+      <path class="p" d="M190 215 h40 v14 h-40 z"/><text x="192" y="208" class="pl">R8 100Ω</text>
+      <circle class="dot" cx="265" cy="222" r="3.5"/>
+      <path class="w" d="M265 222 V232 M265 262 V268"/><path class="p" d="M257 232 h16 v30 h-16 z"/>
+      <path class="gnd" d="M255 268 H275 M259 273 H271 M263 278 H267"/>
+      <text x="200" y="256" class="pl">R9</text><text x="200" y="272" class="mu">10k</text>
+    </svg>
+  </div>
+  <ul>
+    <li><span class="pt">Q1 AO3400A</span> 接在風扇負端和 GND 之間（低側開關）。<span class="net">FAN_EN</span>（IO6）輸出高電位，Q1 導通，風扇轉；輸出低電位，風扇停。AO3400A 在 3.3V 閘極電壓下就能完全導通，0.5A 的風扇只會產生很小的壓降與熱。</li>
+    <li><span class="pt">D2 SS14</span> 反向並聯在風扇兩端。風扇是馬達（電感性負載），關掉的瞬間會產生反向高壓，D2 讓這股電流繞回 VBUS，保護 Q1。</li>
+    <li><span class="pt">R9 10kΩ</span> 把閘極下拉到地。ESP32 開機前或重置時 IO6 是浮接的，靠它確保風扇保持關閉。<span class="pt">R8 100Ω</span> 限制閘極充放電的瞬間電流，減少振鈴。</li>
+    <li>IO6 也可以輸出 PWM 調轉速（建議 25kHz 以上，避免聽得到的噪音），但 2 線風扇用 PWM 調速效果有限，轉速設太低可能啟動不了。</li>
+  </ul>
+</section>
+
+<section>
+  <h2>抽水馬達開關 <span class="chip">PUMP 12V</span></h2>
+  <div class="sheet">
+    <svg viewBox="0 0 760 290" role="img" aria-label="抽水馬達開關電路">
+      <text x="20" y="44" class="lbl">VBUS 12V</text>
+      <path class="w" d="M60 50 H340"/>
+      <circle class="dot" cx="200" cy="50" r="3.5"/>
+      <path class="w" d="M200 50 V82 M200 104 V170"/>
+      <path class="p" d="M188 82 H212"/><path class="pf" d="M188 104 L212 104 L200 84 Z"/>
+      <text x="120" y="92" class="pl">D3</text><text x="120" y="108" class="mu">SS14</text>
+      <path class="w" d="M340 50 V82 M340 138 V200"/>
+      <circle class="pf" cx="340" cy="110" r="28"/><text x="333" y="115" class="pl">M</text>
+      <text x="382" y="104" class="pl">J7 抽水馬達</text><text x="382" y="120" class="mu">12V 0.5A（XH 2P）</text>
+      <path class="w" d="M200 170 H340"/><circle class="dot" cx="340" cy="170" r="3.5"/>
+      <text x="230" y="164" class="lbl">PUMP_DRV</text>
+      <rect class="blk" x="300" y="200" width="80" height="44" rx="4"/>
+      <text x="310" y="219" class="pl">Q3</text><text x="310" y="235" class="mu">AO3400A</text>
+      <text x="386" y="214" class="mu">D 上 / S 下 / G 左</text>
+      <path class="w" d="M340 244 V256"/><path class="gnd" d="M330 256 H350 M334 261 H346 M338 266 H342"/>
+      <path class="w" d="M60 222 H190 M230 222 H300"/>
+      <text x="20" y="214" class="lbl">PUMP_EN ← IO15</text>
+      <path class="p" d="M190 215 h40 v14 h-40 z"/><text x="192" y="208" class="pl">R16 100Ω</text>
+      <circle class="dot" cx="265" cy="222" r="3.5"/>
+      <path class="w" d="M265 222 V232 M265 262 V268"/><path class="p" d="M257 232 h16 v30 h-16 z"/>
+      <path class="gnd" d="M255 268 H275 M259 273 H271 M263 278 H267"/>
+      <text x="200" y="256" class="pl">R17</text><text x="200" y="272" class="mu">10k</text>
+    </svg>
+  </div>
+  <ul>
+    <li>電路和風扇完全相同，換成另一組零件：<span class="pt">Q3 AO3400A</span> 低側開關、<span class="pt">D3 SS14</span> 續流二極體、<span class="pt">R16 100Ω</span> 閘極電阻、<span class="pt">R17 10kΩ</span> 閘極下拉。</li>
+    <li><span class="net">PUMP_EN</span>（IO15）輸出高電位，Q3 導通，馬達抽水；輸出低電位就停。開機時 R17 讓馬達保持關閉。</li>
+    <li>馬達接 <span class="pt">J7</span>（XH 2P）：pin1 = VBUS 12V（正）、pin2 = PUMP_DRV（負）。直流馬達接反只會反轉，但抽水馬達反轉抽不上水，接線時注意極性。</li>
+    <li>D3 吸收馬達斷電時的反向電壓，保護 Q3。馬達啟動瞬間電流可能是額定的 2–3 倍（1–1.5A），AO3400A 撐得住。</li>
+  </ul>
+  <div class="note">
+    <h3>抽水馬達的使用要點</h3>
+    <ul>
+      <li><b>不要乾抽。</b>多數小型潛水泵沒水時空轉會過熱、磨損。開馬達前先用水位探針確認水箱有水。</li>
+      <li>建議韌體設定單次最長運轉時間（例如 30 秒），避免水管脫落或感測失效時一直抽。</li>
+      <li>需要調流量可以在 IO15 輸出 PWM（建議 20kHz 以上），但流量太低時馬達可能啟動不了。</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <h2>溫濕度感測 <span class="chip">AHT20 TEMP/RH</span></h2>
+  <div class="sheet">
+    <svg viewBox="0 0 760 230" role="img" aria-label="AHT20 電路">
+      <text x="20" y="44" class="lbl">3V3</text>
+      <path class="w" d="M60 50 H520"/>
+      <circle class="dot" cx="150" cy="50" r="3.5"/><circle class="dot" cx="220" cy="50" r="3.5"/><circle class="dot" cx="260" cy="50" r="3.5"/>
+      <path class="w" d="M150 50 V70 M150 110 V170"/><path class="p" d="M142 70 h16 v40 h-16 z"/>
+      <text x="96" y="88" class="pl">R11</text><text x="96" y="104" class="mu">4.7k</text>
+      <path class="w" d="M60 170 H300"/><circle class="dot" cx="150" cy="170" r="3.5"/>
+      <text x="40" y="192" class="lbl">I2C_SCL ← IO18</text>
+      <path class="w" d="M220 50 V72 M220 84 V96"/><path class="p" d="M208 72 H232 M208 84 H232"/>
+      <path class="gnd" d="M210 96 H230 M214 101 H226 M218 106 H222"/>
+      <text x="170" y="134" class="pl">C12</text><text x="170" y="150" class="mu">100nF</text>
+      <path class="w" d="M260 50 V130 H300"/>
+      <rect class="blk" x="300" y="110" width="140" height="80" rx="4"/>
+      <text x="318" y="148" class="t">J6 排針 1×4</text><text x="318" y="164" class="mu">外接 AHT20 模組</text>
+      <text x="306" y="134" class="mu">1 VCC</text><text x="306" y="182" class="mu">3 SCL</text>
+      <text x="396" y="134" class="mu">2 GND</text><text x="396" y="182" class="mu">4 SDA</text>
+      <path class="w" d="M440 130 H480 V146"/><path class="gnd" d="M470 146 H490 M474 151 H486 M478 156 H482"/>
+      <circle class="dot" cx="520" cy="170" r="3.5"/>
+      <path class="w" d="M520 50 V70 M520 110 V170"/><path class="p" d="M512 70 h16 v40 h-16 z"/>
+      <text x="536" y="88" class="pl">R10</text><text x="536" y="104" class="mu">4.7k</text>
+      <path class="w" d="M440 170 H640"/>
+      <text x="540" y="192" class="lbl">I2C_SDA ← IO8</text>
+    </svg>
+  </div>
+  <ul>
+    <li>AHT20 改用<b>外接模組</b>，板上只留 <span class="pt">J6</span> 2.54mm 1×4 排針（PZ254V-11-04P）。腳位順序：<span class="mono">1 VCC(3V3)、2 GND、3 SCL、4 SDA</span>，與常見 AHT20 模組的 VIN / GND / SCL / SDA 順序相同，用杜邦線接上即可。</li>
+    <li>走 I2C，位址 <span class="mono">0x38</span>，接 ESP32 的 <span class="net">IO8</span>（SDA）和 <span class="net">IO18</span>（SCL）。供電是 3.3V，模組要能吃 3.3V。</li>
+    <li><span class="pt">R10、R11 4.7kΩ</span> 是 I2C 上拉電阻，<span class="pt">C12 100nF</span> 放在排針旁去耦。多數 AHT20 模組自己也有上拉，和板上的並聯一起用沒問題。</li>
+    <li>韌體可以直接用現成函式庫（例如 Arduino 的 Adafruit AHTX0）讀溫度和相對濕度，再決定要不要開風扇。</li>
+    <li>外接的好處是感測器可以用線拉到植物旁邊，不會量到板子自己的熱。線不要太長（建議 50cm 內），I2C 線太長容易讀不到；也不要放在霧化出口正前方，水霧會讓濕度讀數飆到 100%。</li>
+  </ul>
+</section>
+
+<section>
+  <h2>超音波霧化 <span class="chip">ULTRASONIC MIST</span></h2>
+  <div class="sheet">
+    <svg viewBox="0 0 760 300" role="img" aria-label="超音波霧化驅動電路">
+      <text x="20" y="44" class="lbl">VBUS 12V</text>
+      <path class="w" d="M60 50 H340"/>
+      <circle class="dot" cx="120" cy="50" r="3.5"/>
+      <path class="w" d="M120 50 V72 M120 84 V96"/><path class="p" d="M108 72 H132 M108 84 H132"/>
+      <path class="gnd" d="M110 96 H130 M114 101 H126 M118 106 H122"/>
+      <text x="140" y="80" class="pl">C13</text><text x="140" y="96" class="mu">10uF</text>
+      <path class="w" d="M340 50 V70 M340 130 V200"/>
+      <path class="p" d="M340 70 a10 10 0 0 1 0 20 a10 10 0 0 1 0 20 a10 10 0 0 1 0 20"/>
+      <text x="364" y="96" class="pl">L3 1mH</text><text x="364" y="112" class="mu">與霧化片諧振</text>
+      <path class="w" d="M340 150 H480 V170"/><circle class="dot" cx="340" cy="150" r="3.5"/>
+      <text x="380" y="143" class="lbl">MIST_DRV</text>
+      <path class="p" d="M466 170 H494 M466 200 H494"/><rect class="pf" x="472" y="176" width="16" height="18"/>
+      <path class="w" d="M480 200 V226"/><path class="gnd" d="M470 226 H490 M474 231 H486 M478 236 H482"/>
+      <text x="504" y="182" class="pl">J4 霧化片</text><text x="504" y="198" class="mu">108–110kHz 微孔片</text>
+      <rect class="blk" x="300" y="200" width="80" height="44" rx="4"/>
+      <text x="310" y="219" class="pl">Q2</text><text x="310" y="235" class="mu">DMN10H220L</text>
+      <text x="386" y="236" class="mu">100V</text>
+      <path class="w" d="M340 244 V258"/><path class="gnd" d="M330 258 H350 M334 263 H346 M338 268 H342"/>
+      <path class="w" d="M60 222 H190 M230 222 H300"/>
+      <text x="20" y="214" class="lbl">MIST_PWM ← IO7</text>
+      <path class="p" d="M190 215 h40 v14 h-40 z"/><text x="190" y="208" class="pl">R12 100Ω</text>
+      <circle class="dot" cx="140" cy="222" r="3.5"/>
+      <path class="w" d="M140 222 V232 M140 262 V268"/><path class="p" d="M132 232 h16 v30 h-16 z"/>
+      <path class="gnd" d="M130 268 H150 M134 273 H146 M138 278 H142"/>
+      <text x="76" y="256" class="pl">R13</text><text x="76" y="272" class="mu">10k</text>
+    </svg>
+  </div>
+  <ul>
+    <li>霧化片（壓電陶瓷）要在它的諧振頻率振動才會把水打成霧。ESP32 在 <span class="net">MIST_PWM</span>（IO7）輸出 108–110kHz、50% 的 PWM，讓 <span class="pt">Q2</span> 快速開關。</li>
+    <li><span class="pt">L3 1mH</span> 和霧化片的電容組成諧振，把 12V 升成數十伏的交流加在霧化片上。所以 <span class="pt">Q2</span> 選耐壓 100V 的 DMN10H220LQ-7（原本的 IRLML0100 缺料，換成腳位相同、4.5V 即可驅動的這顆）。</li>
+    <li><span class="pt">R13 10kΩ</span> 下拉閘極，開機時不會誤動作；<span class="pt">R12 100Ω</span> 為閘極串聯電阻；<span class="pt">C13 10uF</span> 供應開關時的尖峰電流。</li>
+  </ul>
+  <div class="formula">L = 1 / ((2π × 109kHz)² × C)　→　C = 1.5nF：1.4mH ｜ 2.0nF：1.07mH ｜ 2.2nF：0.97mH ｜ 3.0nF：0.71mH</div>
+  <p>PWM 頻率由韌體決定，可以在 108–110kHz 之間每 0.5kHz 掃一次，看哪個頻率霧量最大，就固定用那個值。</p>
+  <div class="note">
+    <h3>霧化電路的限制</h3>
+    <ul>
+      <li>使用的霧化片：<b>108–110kHz 微孔霧化片</b>，和這個電路的設計相符。</li>
+      <li>L3 = 1mH 是用霧化片約 2.2nF 估算的。請用三用電表的電容檔量霧化片的電容，再依下表選電感值，打樣後微調。</li>
+      <li><b>IO7 絕對不能一直維持高電位。</b>那時電感幾乎等於把 12V 直接短路到地，Q2 和 L3 會燒掉。韌體只能輸出 PWM 或低電位。</li>
+      <li><b>不能乾燒。</b>只有在水位偵測確認有水時才能開霧化，否則霧化片會過熱損壞。</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <h2>水位偵測 <span class="chip">WATER LEVEL</span></h2>
+  <div class="sheet">
+    <svg viewBox="0 0 760 290" role="img" aria-label="水位偵測電路">
+      <rect x="422" y="110" width="136" height="88" fill="var(--net)" opacity=".14"/>
+      <path class="gnd" d="M420 60 V200 H560 V60"/>
+      <text x="572" y="190" class="mu">水箱</text>
+      <path class="w" d="M60 40 H200 M240 40 H460"/>
+      <text x="20" y="32" class="lbl">WATER_DRV ← IO1</text>
+      <path class="p" d="M200 33 h40 v14 h-40 z"/><text x="200" y="64" class="pl">R14 1k</text>
+      <path class="p" d="M460 40 V170 M520 40 V170"/>
+      <text x="446" y="100" class="mu">A</text><text x="526" y="100" class="mu">B</text>
+      <text x="470" y="132" class="pl">外接探針</text><text x="440" y="30" class="mu">J5 排針 1×2</text>
+      <path class="w" d="M520 40 H600 V220 H60"/>
+      <text x="20" y="242" class="lbl">WATER_SENSE → IO2（ADC）</text>
+      <circle class="dot" cx="240" cy="220" r="3.5"/><circle class="dot" cx="300" cy="220" r="3.5"/>
+      <path class="w" d="M240 220 V232 M240 244 V256"/><path class="p" d="M228 232 H252 M228 244 H252"/>
+      <path class="gnd" d="M230 256 H250 M234 261 H246 M238 266 H242"/>
+      <text x="180" y="276" class="pl">C14 100nF</text>
+      <path class="w" d="M300 220 V228 M300 258 V262"/><path class="p" d="M292 228 h16 v30 h-16 z"/>
+      <path class="gnd" d="M290 262 H310 M294 267 H306 M298 272 H302"/>
+      <text x="316" y="250" class="pl">R15 100k</text>
+    </svg>
+  </div>
+  <ul>
+    <li>探針改用<b>外接</b>：板上只留 <span class="pt">J5</span> 2.54mm 1×2 排針（PZ254V-11-02P），pin 1 接探針 A、pin 2 接探針 B，用杜邦線引到水箱。兩根探針（建議不鏽鋼）放進水箱，探針沒有正負之分。量測時 IO1（<span class="net">WATER_DRV</span>）輸出高電位，電流經 <span class="pt">R14 1kΩ</span> → 探針 A → 水 → 探針 B。</li>
+    <li>有水時，探針 B 的電壓由水的電阻和 <span class="pt">R15 100kΩ</span> 分壓決定，ADC 讀到明顯的電壓；沒水時 R15 把它拉到 0V。<span class="pt">C14</span> 濾掉雜訊。</li>
+    <li>IO2 屬於 ADC1，開著 Wi-Fi 也能讀（ADC2 和 Wi-Fi 會衝突）。</li>
+    <li><b>韌體要點：</b>平常 IO1 保持低電位，量測時才拉高，等約 50ms（C14 × R15 = 10ms 的數倍）讀 ADC，讀完立刻拉低。探針一直通電會電解、生鏽，水也會被污染。</li>
+    <li>判斷門檻要實測：純水、自來水、加了營養液的水，導電度差很多。</li>
+  </ul>
+</section>
+
+<section>
+  <h2>上電流程</h2>
+  <ol style="margin:0;padding-left:1.4em;display:flex;flex-direction:column;gap:6px;max-width:65ch">
+    <li>插上 USB-C，充電器先給 5V，TPS563201 啟動，3V3 建立。</li>
+    <li>EN 經 R7/C11 延遲後拉高，ESP32-S3 開機。此時 DIM 被 R6 拉低，LED 不亮。</li>
+    <li>CH224Q 同時和充電器協商，VBUS 升到 12V 後 PD_PG 拉低。</li>
+    <li>韌體讀到 IO5 為低，才開始在 IO4 輸出 PWM 點亮 LED。風扇也一樣等 12V 到位，之後依 AHT20 的溫濕度由 IO6 開關。霧化和抽水馬達都要先確認水位偵測有水才能開。</li>
+  </ol>
+</section>
+
+<section>
+  <h2>韌體 <span class="chip">PLATFORMIO · ARDUINO</span></h2>
+  <p>韌體放在同一個專案資料夾，用 PlatformIO（Arduino 框架、espressif32 6.x）編譯。</p>
+  <div class="tbl"><table>
+    <thead><tr><th>檔案</th><th>內容</th></tr></thead>
+    <tbody>
+      <tr><td class="mono">platformio.ini</td><td>ESP32-S3 N16R8 設定：16MB QIO Flash、8MB OPI PSRAM、USB CDC 序列埠、16MB 分割表；函式庫 Adafruit AHTX0</td></tr>
+      <tr><td class="mono">include/pins.h</td><td>腳位定義，名稱與原理圖網路一致；LEDC 通道分配</td></tr>
+      <tr><td class="mono">src/main.cpp</td><td>主程式：12V 判斷、感測、輸出控制、自動模式、序列埠指令</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>燒錄</h3>
+  <ol style="margin:0;padding-left:1.4em;display:flex;flex-direction:column;gap:6px;max-width:65ch">
+    <li>用<b>可傳資料</b>的 USB-C 線接電腦。電腦只給 5V，ESP32 能正常燒錄，但 12V 負載不會動。</li>
+    <li>第一次燒錄：按住 <span class="pt">BOOT</span>（SW2）→ 按一下 <span class="pt">RESET</span>（SW1）→ 放開 BOOT，進入下載模式。</li>
+    <li>執行 <code>pio run -t upload</code>，或在 VS Code 的 PlatformIO 外掛按 Upload。完成後按 RESET 開始執行。</li>
+    <li>執行 <code>pio device monitor</code> 開序列埠（115200）。之後再燒錄通常會自動重置，不用按鍵；抓不到 COM 埠時再用 BOOT + RESET。</li>
+  </ol>
+  <p class="cap">若編譯出現 <code>No module named 'intelhex'</code>，對執行 pio 的那個 Python 執行 <code>python -m pip install intelhex</code>（esptool 4.9 的已知問題）。</p>
+
+  <h3>輸出設定</h3>
+  <div class="tbl"><table>
+    <thead><tr><th>功能</th><th>腳位</th><th>方式</th><th>說明</th></tr></thead>
+    <tbody>
+      <tr><td>LED</td><td class="net">IO4</td><td>PWM 2kHz、10 bit</td><td>PT4115 DIM 調光</td></tr>
+      <tr><td>風扇</td><td class="net">IO6</td><td>PWM 25kHz、8 bit</td><td>超出人耳範圍，0–100%</td></tr>
+      <tr><td>霧化</td><td class="net">IO7</td><td>PWM 108–110kHz、50%</td><td>只輸出 50% 或 0%，預設 109kHz</td></tr>
+      <tr><td>抽水馬達</td><td class="net">IO15</td><td>開／關</td><td>單次最長 30 秒</td></tr>
+      <tr><td>水位探針</td><td class="net">IO1 → IO2</td><td>量測時才通電 50ms</td><td>ADC 讀 8 次平均，高於門檻（預設 500mV）判定有水</td></tr>
+      <tr><td>12V 狀態</td><td class="net">IO5</td><td>輸入</td><td>低電位 = CH224Q 已要到 12V</td></tr>
+      <tr><td>溫濕度</td><td class="net">IO8 / IO18</td><td>I2C</td><td>AHT20 每 2 秒讀一次；讀不到時每 10 秒重試</td></tr>
+    </tbody>
+  </table></div>
+
+  <div class="grid2">
+    <div class="note">
+      <h3>安全機制</h3>
+      <ul>
+        <li>開機第一步把所有輸出拉低。</li>
+        <li>12V 未到位時，LED／風扇／馬達／霧化一律不開；12V 掉了立刻全關。</li>
+        <li>霧化與馬達都要確認有水才開。運轉中每 2 秒量一次水位，沒水立刻停。</li>
+        <li>霧化連續最長 5 分鐘，之後休息 1 分鐘；沒有濕度讀值就不霧化。</li>
+        <li>霧化腳只會輸出 50% 方波或低電位，不會一直維持高電位。</li>
+      </ul>
+    </div>
+    <div class="note">
+      <h3>自動模式（開機預設）</h3>
+      <ul>
+        <li>LED 固定 80% 亮度。</li>
+        <li>風扇：溫度 &gt; 30℃ 或濕度 &gt; 85% 開；溫度 &lt; 28℃ 且濕度 &lt; 75% 關。</li>
+        <li>霧化：濕度 &lt; 55% 開，&gt; 65% 關。</li>
+        <li>抽水馬達不自動開，只能手動指令。</li>
+        <li>門檻都在 <code>main.cpp</code> 開頭的 <code>Config</code> 結構，改完重新燒錄即可。</li>
+      </ul>
+    </div>
+  </div>
+
+  <h3>序列埠指令</h3>
+  <p>任何手動指令都會自動切到手動模式；輸入 <code>auto 1</code> 回到自動。每 30 秒自動印一次狀態。</p>
+  <div class="tbl"><table>
+    <thead><tr><th>指令</th><th>作用</th></tr></thead>
+    <tbody>
+      <tr><td class="mono">help</td><td>列出指令</td></tr>
+      <tr><td class="mono">status</td><td>12V、水位電壓、溫濕度、各輸出狀態</td></tr>
+      <tr><td class="mono">auto 0 | 1</td><td>關閉／開啟自動模式</td></tr>
+      <tr><td class="mono">led &lt;0–100&gt;</td><td>LED 亮度</td></tr>
+      <tr><td class="mono">fan &lt;0–100&gt;</td><td>風扇轉速</td></tr>
+      <tr><td class="mono">mist 0 | 1</td><td>霧化開關（需有水）</td></tr>
+      <tr><td class="mono">freq &lt;Hz&gt;</td><td>霧化頻率，限 100000–120000</td></tr>
+      <tr><td class="mono">sweep</td><td>108–110kHz 每 0.5kHz 霧化 5 秒，觀察哪一檔霧量最大</td></tr>
+      <tr><td class="mono">pump &lt;秒&gt;</td><td>抽水 N 秒（最多 30）；<code>pump 0</code> 停止</td></tr>
+      <tr><td class="mono">water</td><td>立刻量一次水位</td></tr>
+      <tr><td class="mono">thresh &lt;mV&gt;</td><td>設定有水的判斷門檻</td></tr>
+      <tr><td class="mono">off</td><td>全部關閉並切到手動</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>第一次上電測試順序</h3>
+  <ol style="margin:0;padding-left:1.4em;display:flex;flex-direction:column;gap:6px;max-width:65ch">
+    <li>接電腦 USB：看序列埠開機訊息，確認 PSRAM 約 8MB、Flash 16MB、AHT20 為 OK。</li>
+    <li>改接 PD 充電器（電腦另外用序列埠時可先不接負載），確認出現「12V 到位」。</li>
+    <li>探針分別放在空氣與水中，用 <code>water</code> 看電壓，再用 <code>thresh</code> 設在兩者中間。</li>
+    <li>依序測 <code>led 30</code>、<code>fan 100</code>、<code>pump 3</code>。</li>
+    <li>霧化片放上水後執行 <code>sweep</code>，用 <code>freq</code> 固定霧量最大的頻率，並寫回 <code>Config</code> 的 <code>mistFreqHz</code>。</li>
+  </ol>
+</section>
+
+<section>
+  <h2>元件清單 <span class="chip">BOM</span></h2>
+  <div class="stats">
+    <div><b>53</b><span>顆零件</span></div>
+    <div><b>28</b><span>種料號</span></div>
+    <div><b>10</b><span>種擴展料</span></div>
+    <div><b>15</b><span>種基礎料</span></div>
+    <div><b>6</b><span>顆自行手焊</span></div>
+  </div>
+  <div class="tbl bom"><table>
+    <thead><tr><th>位號</th><th>數量</th><th>用途 / 規格</th><th>料號</th><th>LCSC</th><th>封裝</th><th>類別</th></tr></thead>
+    <tbody>
+      <tr><td class="pt">U1</td><td class="num">1</td><td>ESP32-S3 Wi-Fi 模組<br><span class="mu2">16MB Flash / 8MB PSRAM</span></td><td class="mono">ESP32-S3-WROOM-1-N16R8</td><td class="mono">C2913202</td><td>SMD 25.5x18mm</td><td><span class="tag ext">擴展</span></td></tr>
+      <tr><td class="pt">U2</td><td class="num">1</td><td>USB-C PD 誘騙（12V）</td><td class="mono">CH224Q</td><td class="mono">C46061833</td><td>DFN-10-EP(2x2)</td><td><span class="tag ext">擴展</span></td></tr>
+      <tr><td class="pt">U3</td><td class="num">1</td><td>3.3V 同步降壓</td><td class="mono">TPS563201DDCR</td><td class="mono">C116592</td><td>SOT-23-THIN-6</td><td><span class="tag ext">擴展</span></td></tr>
+      <tr><td class="pt">U4</td><td class="num">1</td><td>LED 定電流驅動</td><td class="mono">PT4115</td><td class="mono">C347356</td><td>SOT-89-5</td><td><span class="tag ext">擴展</span></td></tr>
+      <tr><td class="pt">J1</td><td class="num">1</td><td>USB-C 母座<br><span class="mu2">16P</span></td><td class="mono">TYPE-C-31-M-12</td><td class="mono">C165948</td><td>SMD</td><td><span class="tag ext">擴展</span></td></tr>
+      <tr><td class="pt">L1</td><td class="num">1</td><td>LED 驅動電感<br><span class="mu2">47uH ±20%</span></td><td class="mono">SWPA6045S470MT</td><td class="mono">C36414</td><td>SMD 6x6mm</td><td><span class="tag ext">擴展</span></td></tr>
+      <tr><td class="pt">L2</td><td class="num">1</td><td>降壓電感<br><span class="mu2">3.3uH ±20%</span></td><td class="mono">SWPA4030S3R3MT</td><td class="mono">C15269</td><td>SMD</td><td><span class="tag ext">擴展</span></td></tr>
+      <tr><td class="pt">L3</td><td class="num">1</td><td>霧化諧振電感<br><span class="mu2">1mH ±20%</span></td><td class="mono">SWPA8040S102MT</td><td class="mono">C185897</td><td>SMD 8x8mm</td><td><span class="tag ext">擴展</span></td></tr>
+      <tr><td class="pt">Q2</td><td class="num">1</td><td>霧化 MOSFET<br><span class="mu2">100V 1.6A</span></td><td class="mono">DMN10H220LQ-7</td><td class="mono">C5260572</td><td>SOT-23</td><td><span class="tag ext">擴展</span></td></tr>
+      <tr><td class="pt">R1</td><td class="num">1</td><td>LED 電流偵測<br><span class="mu2">150mΩ 750mW ±1%</span></td><td class="mono">CR2010FR150E04R</td><td class="mono">C147218</td><td>2010</td><td><span class="tag ext">擴展</span></td></tr>
+      <tr><td class="pt">Q1, Q3</td><td class="num">2</td><td>風扇／馬達開關 MOSFET<br><span class="mu2">30V 5.8A</span></td><td class="mono">AO3400A</td><td class="mono">C20917</td><td>SOT-23</td><td><span class="tag bas">基礎</span></td></tr>
+      <tr><td class="pt">D1</td><td class="num">1</td><td>LED 續流蕭特基<br><span class="mu2">40V 3A</span></td><td class="mono">SS34</td><td class="mono">C8678</td><td>SMA(DO-214AC)</td><td><span class="tag bas">基礎</span></td></tr>
+      <tr><td class="pt">D2, D3</td><td class="num">2</td><td>風扇／馬達續流蕭特基<br><span class="mu2">40V 1A</span></td><td class="mono">SS14</td><td class="mono">C2480</td><td>SMA(DO-214AC)</td><td><span class="tag bas">基礎</span></td></tr>
+      <tr><td class="pt">R2</td><td class="num">1</td><td>電阻<br><span class="mu2">24kΩ 100mW ±1%</span></td><td class="mono">0603WAF2402T5E</td><td class="mono">C23352</td><td>0603</td><td><span class="tag bas">基礎</span></td></tr>
+      <tr><td class="pt">R3, R5, R7, R9, R13, R17</td><td class="num">6</td><td>電阻<br><span class="mu2">10kΩ 100mW ±1%</span></td><td class="mono">0603WAF1002T5E</td><td class="mono">C25804</td><td>0603</td><td><span class="tag bas">基礎</span></td></tr>
+      <tr><td class="pt">R4</td><td class="num">1</td><td>電阻<br><span class="mu2">33kΩ 100mW ±1%</span></td><td class="mono">0603WAF3302T5E</td><td class="mono">C4216</td><td>0603</td><td><span class="tag bas">基礎</span></td></tr>
+      <tr><td class="pt">R6, R10, R11</td><td class="num">3</td><td>電阻<br><span class="mu2">4.7kΩ 100mW ±1%</span></td><td class="mono">0603WAF4701T5E</td><td class="mono">C23162</td><td>0603</td><td><span class="tag bas">基礎</span></td></tr>
+      <tr><td class="pt">R8, R12, R16</td><td class="num">3</td><td>電阻<br><span class="mu2">100Ω ±1%</span></td><td class="mono">0603WAF1000T5E</td><td class="mono">C22775</td><td>0603</td><td><span class="tag bas">基礎</span></td></tr>
+      <tr><td class="pt">R14</td><td class="num">1</td><td>電阻<br><span class="mu2">1kΩ 100mW ±1%</span></td><td class="mono">0603WAF1001T5E</td><td class="mono">C21190</td><td>0603</td><td><span class="tag bas">基礎</span></td></tr>
+      <tr><td class="pt">R15</td><td class="num">1</td><td>電阻<br><span class="mu2">100kΩ 100mW ±1%</span></td><td class="mono">0603WAF1003T5E</td><td class="mono">C25803</td><td>0603</td><td><span class="tag bas">基礎</span></td></tr>
+      <tr><td class="pt">C1, C11</td><td class="num">2</td><td>電容<br><span class="mu2">1uF 50V ±10%</span></td><td class="mono">CL10A105KB8NNNC</td><td class="mono">C15849</td><td>0603</td><td><span class="tag bas">基礎</span></td></tr>
+      <tr><td class="pt">C2, C3, C8, C9, C13</td><td class="num">5</td><td>電容<br><span class="mu2">10uF 25V ±10%</span></td><td class="mono">CL21A106KAYNNNE</td><td class="mono">C15850</td><td>0805</td><td><span class="tag bas">基礎</span></td></tr>
+      <tr><td class="pt">C4, C5, C10, C12, C14</td><td class="num">5</td><td>電容<br><span class="mu2">100nF 50V ±10%</span></td><td class="mono">CC0603KRX7R9BB104</td><td class="mono">C14663</td><td>0603</td><td><span class="tag bas">基礎</span></td></tr>
+      <tr><td class="pt">C6, C7</td><td class="num">2</td><td>電容<br><span class="mu2">22uF 25V ±20%</span></td><td class="mono">CL21A226MAQNNNE</td><td class="mono">C45783</td><td>0805</td><td><span class="tag bas">基礎</span></td></tr>
+      <tr><td class="pt">SW1, SW2</td><td class="num">2</td><td>輕觸按鍵<br><span class="mu2">RESET / BOOT</span></td><td class="mono">TS-1187A-B-A-B</td><td class="mono">C318884</td><td>SMD-4P 5.1x5.1mm</td><td><span class="tag bas">基礎</span></td></tr>
+      <tr><td class="pt">J2, J3, J4, J7</td><td class="num">4</td><td>XH 2P 公座<br><span class="mu2">LED / 風扇 / 霧化 / 馬達</span></td><td class="mono">B2B-XH-A(LF)(SN)</td><td class="mono">C158012</td><td>插件 P=2.5mm</td><td><span class="tag hand">手焊</span></td></tr>
+      <tr><td class="pt">J5</td><td class="num">1</td><td>排針 1×2<br><span class="mu2">水位探針</span></td><td class="mono">PZ254V-11-02P</td><td class="mono">C492401</td><td>插件 P=2.54mm</td><td><span class="tag hand">手焊</span></td></tr>
+      <tr><td class="pt">J6</td><td class="num">1</td><td>排針 1×4<br><span class="mu2">AHT20 模組</span></td><td class="mono">PZ254V-11-04P</td><td class="mono">C492403</td><td>插件 P=2.54mm</td><td><span class="tag hand">手焊</span></td></tr>
+    </tbody>
+  </table></div>
+  <p class="cap">擴展料每種收一次換料費（JLCPCB 約 US$3，部分標為優惠料免收，以下單頁為準）；基礎料不收。手焊的 6 顆插件接頭已設為「不加入 BOM」，貼片廠不會焊，收到板子後自己焊上。</p>
+  <div class="note">
+    <h3>料件變更紀錄</h3>
+    <ul>
+      <li><span class="pt">Q2</span> IRLML0100TRPBF 缺料 → <b>DMN10H220LQ-7</b>（DIODES，C5260572）。同樣 SOT-23、腳位相同，100V，4.5V 驅動 250mΩ。</li>
+      <li><span class="pt">R1</span> FBF20FP-R150-00L 缺料 → <b>CR2010FR150E04R</b>（天二，C147218）。同樣 2010 封裝、150mΩ ±1%、750mW。厚膜電阻溫度係數 ±600ppm/℃，板子變熱時 LED 電流約飄 1–2%。</li>
+      <li><span class="pt">J2–J7</span> 插件接頭移出 BOM，擴展料從 13 種減為 10 種。</li>
+      <li>以上都只換料號，封裝與走線不變。</li>
+    </ul>
+  </div>
+  <div class="note">
+    <h3>打樣下單建議（JLCPCB）</h3>
+    <ul>
+      <li>PCB：2 層、1.6mm、49.5 × 39.4mm，數量 5（最低量）。</li>
+      <li>SMT 貼片：只貼頂層、經濟型，PCBA 數量選 3（最少 2）。其餘 2 片為空板。</li>
+      <li>另外自備：XH 2P 公座 ×4、2.54mm 排針 1×2 ×1、1×4 ×1。</li>
+      <li>上傳 Gerber、BOM、座標檔，下單前在 BOM 頁確認每顆都有庫存。</li>
+    </ul>
+  </div>
+</section>
+
+<div class="grid2">
+  <div class="note">
+    <h3>使用上要注意</h3>
+    <ul>
+      <li>充電器要支援 PD 12V。不支援的話會停在 5V，PD_PG 不會拉低，韌體應保持關燈。</li>
+      <li>PT4115 是降壓型，燈條串聯的總順向電壓要比 12V 低約 1–2V 以上，例如 3 顆白光／全光譜 LED 串聯（約 9–10V）。</li>
+      <li>功耗估算：燈條約 9.5V × 0.667A ≈ 6.3W，風扇 12V × 0.5A = 6W，抽水馬達 12V × 0.5A = 6W，霧化約 2W，ESP32 約 1W，全開合計約 21W。建議用 30W 以上、支援 12V 輸出的 PD 充電器。</li>
+      <li>風扇和抽水馬達也吃 VBUS，充電器只給 5V 時會轉不動或很慢。</li>
+    </ul>
+  </div>
+  <div class="note">
+    <h3>設計目前狀態</h3>
+    <ul>
+      <li>原理圖分兩頁：P1 為主電路，P2 放風扇與抽水馬達。十個功能區塊都有框與標題，共 53 顆零件、32 個網路。</li>
+      <li>PCB 49.5 × 39.4mm，兩層板，上下層都鋪 GND，天線區留空。已全部走線完成，DRC 0 錯誤，原理圖與 PCB 逐腳比對一致。</li>
+      <li>PCB 左側接頭旁有絲印：J2 <b>LED</b>、J7 <b>PUMP</b>、J3 <b>FAN</b>、J4 <b>MIST</b>；排針 J5 <b>WATER</b>、J6 <b>AHT20</b>（每腳標 3V3 / GND / SCL / SDA）；按鍵標 RESET（SW1）、BOOT（SW2）。XH 接頭 pin1 正極在右。</li>
+      <li>PCB 修改後記得按 Ctrl+S 存檔。</li>
+    </ul>
+  </div>
+</div>
+</div>
