@@ -16,6 +16,11 @@ constexpr size_t      RING_SIZE  = 16 * 1024;  // 網頁開啟時先補最近 16
 static String   ssid, pass;
 static bool     apOn = false, staWasUp = false, mdnsOn = false;
 static uint32_t staStartMs = 0;
+// 新設定先存好、延遲一下才切換，讓網頁先收到回覆
+static bool     applyPending = false, apOffPending = false;
+static uint32_t applyAtMs = 0, apOffAtMs = 0;
+constexpr uint32_t APPLY_DELAY_MS  = 1000;
+constexpr uint32_t AP_OFF_DELAY_MS = 60000;  // STA 連上後熱點再留 60 秒，讓網頁看得到結果
 
 static WebServer  web(80);
 static WiFiServer telnet(23);
@@ -68,6 +73,121 @@ static void handleCmd() {
 }
 
 // ---------- WiFi ----------
+static String jsonEsc(const String &s) {
+  String o;
+  o.reserve(s.length() + 2);
+  for (unsigned i = 0; i < s.length(); i++) {
+    char c = s[i];
+    if (c == '"' || c == '\\') { o += '\\'; o += c; }
+    else if ((uint8_t)c < 0x20) { char b[8]; snprintf(b, sizeof(b), "\\u%04x", c); o += b; }
+    else o += c;
+  }
+  return o;
+}
+
+static const char *staState() {
+  if (!ssid.length()) return "unset";
+  if (applyPending) return "saving";
+  if (WiFi.status() == WL_CONNECTED) return "connected";
+  if (millis() - staStartMs > STA_TIMEOUT_MS) return "failed";
+  return "connecting";
+}
+
+// 存進 NVS，APPLY_DELAY_MS 後由 netLoop 切換（密碼不回傳、不寫進 log）
+static void saveWifi(const String &newSsid, const String &newPass) {
+  Preferences pref;
+  pref.begin("net", false);
+  pref.putString("ssid", newSsid);
+  pref.putString("pass", newPass);
+  pref.end();
+  ssid = newSsid;
+  pass = newPass;
+  applyPending = true;
+  applyAtMs = millis() + APPLY_DELAY_MS;
+  logf("[wifi] 已儲存 %s\n", ssid.c_str());
+}
+
+static void applyWifi() {
+  applyPending = false;
+  apOffPending = false;
+  WiFi.disconnect();
+  staWasUp = false;
+  // 熱點開著就保留（AP+STA），手機還連得到網頁看結果
+  WiFi.mode(apOn ? WIFI_AP_STA : WIFI_STA);
+  WiFi.begin(ssid.c_str(), pass.c_str());
+  staStartMs = millis();
+  logf("[wifi] 連線到 %s …\n", ssid.c_str());
+}
+
+static void handleWifiGet() {
+  bool up = WiFi.status() == WL_CONNECTED;
+  String j = "{\"ssid\":\"";
+  j += jsonEsc(ssid);
+  j += "\",\"state\":\"";  j += staState();
+  j += "\",\"st\":";       j += (int)WiFi.status();
+  j += ",\"ip\":\"";       j += up ? WiFi.localIP().toString() : String();
+  j += "\",\"rssi\":";     j += up ? WiFi.RSSI() : 0;
+  j += ",\"ap\":";         j += apOn ? "true" : "false";
+  j += ",\"apSsid\":\"";   j += apOn ? jsonEsc(WiFi.softAPSSID()) : String();
+  j += "\",\"apIp\":\"";   j += apOn ? WiFi.softAPIP().toString() : String();
+  j += "\"}";
+  web.sendHeader("Cache-Control", "no-store");
+  web.send(200, "application/json", j);
+}
+
+static void handleWifiSet() {
+  String s = web.arg("ssid"), p = web.arg("pass");
+  if (!s.length() || s.length() > 32) {
+    web.send(400, "text/plain; charset=utf-8", "WiFi 名稱要 1–32 bytes");
+    return;
+  }
+  if (p.length() && (p.length() < 8 || p.length() > 63)) {
+    web.send(400, "text/plain; charset=utf-8", "密碼要 8–63 字元，開放網路請留空");
+    return;
+  }
+  logln("[wifi] 網頁設定 WiFi");
+  saveWifi(s, p);
+  handleWifiGet();
+}
+
+// GET /scan：沒在掃就開始非同步掃描回 202；掃完回 200 + 清單（訊號強的在前、同名只留最強）
+static void handleScan() {
+  web.sendHeader("Cache-Control", "no-store");
+  int n = WiFi.scanComplete();
+  if (n == WIFI_SCAN_RUNNING) { web.send(202, "application/json", "{}"); return; }
+  if (n < 0) {
+    if (WiFi.getMode() == WIFI_AP) WiFi.mode(WIFI_AP_STA);  // 掃描需要 STA
+    WiFi.scanNetworks(true);
+    web.send(202, "application/json", "{}");
+    return;
+  }
+  int idx[40], cnt = 0;
+  for (int i = 0; i < n; i++) {
+    if (!WiFi.SSID(i).length()) continue;  // 隱藏網路
+    int dup = -1;
+    for (int k = 0; k < cnt; k++)
+      if (WiFi.SSID(idx[k]) == WiFi.SSID(i)) { dup = k; break; }
+    if (dup >= 0) { if (WiFi.RSSI(i) > WiFi.RSSI(idx[dup])) idx[dup] = i; continue; }
+    if (cnt < 40) idx[cnt++] = i;
+  }
+  for (int a = 1; a < cnt; a++)  // 插入排序
+    for (int b = a; b > 0 && WiFi.RSSI(idx[b]) > WiFi.RSSI(idx[b - 1]); b--) {
+      int t = idx[b]; idx[b] = idx[b - 1]; idx[b - 1] = t;
+    }
+  String j = "[";
+  for (int k = 0; k < cnt; k++) {
+    int i = idx[k];
+    if (k) j += ',';
+    j += "{\"s\":\"";  j += jsonEsc(WiFi.SSID(i));
+    j += "\",\"r\":";  j += WiFi.RSSI(i);
+    j += ",\"l\":";    j += WiFi.encryptionType(i) == WIFI_AUTH_OPEN ? "false" : "true";
+    j += '}';
+  }
+  j += ']';
+  WiFi.scanDelete();
+  web.send(200, "application/json", j);
+}
+
 static void startAp() {
   if (apOn) return;
   char name[20];
@@ -103,7 +223,7 @@ void netBegin() {
     staStartMs = millis();
     logf("[wifi] 連線到 %s …\n", ssid.c_str());
   } else {
-    logln("[wifi] 尚未設定 WiFi（序列埠輸入 wifi <SSID> <密碼>），先開熱點");
+    logln("[wifi] 尚未設定 WiFi，先開熱點；連上熱點後在網頁設定，或序列埠輸入 wifi <SSID> <密碼>");
     startAp();
   }
   startMdns();
@@ -115,6 +235,9 @@ void netBegin() {
     web.send(200, "application/json", statusJson());
   });
   web.on("/cmd", HTTP_POST, handleCmd);
+  web.on("/wifi", HTTP_GET, handleWifiGet);
+  web.on("/wifi", HTTP_POST, handleWifiSet);
+  web.on("/scan", HTTP_GET, handleScan);
   web.onNotFound([] { web.send(404, "text/plain", "not found"); });
   web.begin();
   telnet.begin();
@@ -122,6 +245,8 @@ void netBegin() {
 }
 
 void netLoop() {
+  if (applyPending && (int32_t)(millis() - applyAtMs) >= 0) applyWifi();
+
   // STA 狀態變化
   bool up = WiFi.status() == WL_CONNECTED;
   if (up != staWasUp) {
@@ -133,10 +258,23 @@ void netLoop() {
       mdnsOn = false;
       MDNS.end();
       startMdns();
+      if (apOn) {
+        apOffPending = true;
+        apOffAtMs = millis() + AP_OFF_DELAY_MS;
+        logf("[wifi] 熱點 %lu 秒後關閉\n", (unsigned long)(AP_OFF_DELAY_MS / 1000));
+      }
     } else if (ssid.length()) {
       logln("[wifi] 斷線，自動重連中");
       staStartMs = millis();
+      apOffPending = false;
     }
+  }
+  if (apOffPending && up && (int32_t)(millis() - apOffAtMs) >= 0) {
+    apOffPending = false;
+    WiFi.softAPdisconnect(true);
+    WiFi.mode(WIFI_STA);
+    apOn = false;
+    logln("[wifi] 已關閉熱點");
   }
   if (!up && ssid.length() && !apOn && millis() - staStartMs > STA_TIMEOUT_MS) {
     logf("[wifi] %lu 秒連不上 %s，改開熱點（仍會繼續嘗試）\n",
@@ -205,18 +343,6 @@ bool netHandleCommand(const String &line) {
   }
   newPass.trim();
 
-  Preferences pref;
-  pref.begin("net", false);
-  pref.putString("ssid", newSsid);
-  pref.putString("pass", newPass);
-  pref.end();
-  ssid = newSsid;
-  pass = newPass;
-  logf("[wifi] 已儲存，連線到 %s …\n", ssid.c_str());
-
-  if (apOn) { WiFi.softAPdisconnect(true); apOn = false; }
-  WiFi.mode(WIFI_STA);
-  WiFi.begin(ssid.c_str(), pass.c_str());
-  staStartMs = millis();
+  saveWifi(newSsid, newPass);
   return true;
 }

@@ -1,6 +1,7 @@
 #pragma once
 // 板子內建控制頁：狀態、各輸出開關、即時 log
 // 資料來源：GET /status（JSON，每秒）、GET /log?from=N（文字，每 0.5 秒）、POST /cmd（送序列埠同樣的指令）
+// WiFi 設定：GET /wifi（狀態）、POST /wifi（ssid、pass 表單欄位）、GET /scan（202 掃描中、200 清單）
 #include <Arduino.h>
 
 static const char PAGE[] PROGMEM = R"HTML(<!doctype html>
@@ -52,6 +53,14 @@ button:disabled{opacity:.45;cursor:not-allowed}
 font:12px/1.4 ui-monospace,Consolas,"Cascadia Mono",monospace;white-space:pre-wrap;word-break:break-all}
 form{display:flex;gap:6px;padding:8px 12px;border-top:1px solid var(--line)}
 form input{flex:1;width:auto!important}
+form.wf{display:block;padding:0;border:0}
+form.wf input[type=text],form.wf input[type=password]{flex:1;min-width:120px}
+form.wf input[type=checkbox]{flex:none}
+input[type=password]{padding:6px 8px;font:inherit;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:6px}
+#wSt{white-space:pre-line}
+.wlist{display:flex;flex-wrap:wrap;gap:6px;padding:0 0 8px}
+.wlist:empty{display:none}
+.wlist button{font-weight:400;font-size:12px;padding:3px 8px}
 @media (max-width:760px){main{grid-template-columns:1fr;height:auto;padding:12px}.col{overflow:visible}
 .logcard{height:60vh}.stats{grid-template-columns:repeat(3,1fr)}}
 </style></head><body>
@@ -103,6 +112,24 @@ form input{flex:1;width:auto!important}
       <span class="hint">約 25 秒，期間網頁不會更新</span></div></div>
     <div class="row"><div class="grow">
       <button class="stop" id="bOff" style="flex:1">全部關閉</button></div></div>
+  </section>
+
+  <section class="card">
+    <h2>WIFI</h2>
+    <div class="hint" id="wSt">讀取中…</div>
+    <form class="wf" id="wf">
+      <div class="row"><span class="name">名稱</span><div class="grow">
+        <input type="text" id="wSsid" maxlength="32" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <button type="button" id="wScan">掃描</button></div></div>
+      <div class="wlist" id="wList"></div>
+      <div class="row"><span class="name">密碼</span><div class="grow">
+        <input type="password" id="wPass" maxlength="63" autocomplete="new-password">
+        <label class="hint"><input type="checkbox" id="wShow"> 顯示</label></div></div>
+      <div class="row"><div class="grow">
+        <button class="pri" id="wSave">儲存並連線</button>
+        <span class="hint">只支援 2.4GHz；開放網路密碼留空</span></div></div>
+      <div class="hint" id="wMsg"></div>
+    </form>
   </section>
 </div>
 
@@ -179,5 +206,55 @@ $('bOff').onclick=()=>send('off');
 $('bStatus').onclick=()=>send('status');
 $('bClear').onclick=()=>$('log').textContent='';
 $('f').onsubmit=e=>{e.preventDefault();send($('c').value);$('c').value='';};
-pollStatus();pollLog();
+
+// ---- WiFi ----
+const wDesc={unset:'尚未設定',saving:'已儲存，準備連線…',connecting:'連線中…',connected:'已連上',failed:'連不上'};
+let wWatch=0,wTarget='',wFilled=0;  // wWatch：送出後追蹤結果的截止時間
+const wMsg=t=>$('wMsg').textContent=t;
+const bytes=s=>new TextEncoder().encode(s).length;
+function wRender(w){
+  let t=w.ssid?`${w.ssid}：${wDesc[w.state]||w.state}`:'尚未設定 WiFi';
+  if(w.state==='connected')t+=`・IP ${w.ip}・${w.rssi} dBm`;
+  if(w.state==='failed')t+=w.st===1?'（找不到這個名稱）':'（請確認密碼）';
+  if(w.ap)t+=`\n熱點 ${w.apSsid} 開啟中（${w.apIp}）`;
+  $('wSt').textContent=t;
+  if(!wFilled&&w.ssid&&!$('wSsid').value){$('wSsid').value=w.ssid;wFilled=1;}
+  if(!wWatch)return;
+  if(w.state==='connected'){wWatch=0;
+    wMsg(`已連上 ${w.ssid}！${w.ap?'熱點 60 秒後關閉，':''}手機切回 ${w.ssid} 後開 http://plant.local/ 或 http://${w.ip}/`);}
+  else if(w.state==='failed'){wWatch=0;wMsg('連不上，請檢查名稱和密碼後重試');}
+}
+async function pollWifi(){
+  try{wRender(await (await fetch('/wifi')).json());}
+  catch(e){if(wWatch)wMsg(`和主板斷線（熱點可能換頻道，手機會自動重連）。若一直連不回來：成功的話手機切到 ${wTarget} 開 http://plant.local/；失敗的話熱點會再開。`);}
+  if(wWatch&&Date.now()>wWatch){wWatch=0;wMsg('等太久沒有結果，請看 LOG 或重新整理');}
+  setTimeout(pollWifi,wWatch?1000:5000);
+}
+$('wShow').onchange=()=>$('wPass').type=$('wShow').checked?'text':'password';
+$('wf').onsubmit=async e=>{e.preventDefault();
+  const s=$('wSsid').value,p=$('wPass').value;
+  if(!s||bytes(s)>32)return wMsg('WiFi 名稱要 1–32 bytes');
+  if(p&&(p.length<8||p.length>63))return wMsg('密碼要 8–63 字元，開放網路請留空');
+  $('wSave').disabled=true;
+  try{const r=await fetch('/wifi',{method:'POST',body:new URLSearchParams({ssid:s,pass:p})});
+    if(!r.ok){wMsg(await r.text());return;}
+    $('wPass').value='';wTarget=s;wWatch=Date.now()+45000;
+    wMsg('已儲存，連線中…');wRender(await r.json());
+  }catch(e){wMsg('送出失敗：'+e.message);}
+  finally{$('wSave').disabled=false;}
+};
+$('wScan').onclick=async()=>{const b=$('wScan'),L=$('wList');b.disabled=true;b.textContent='掃描中…';
+  try{for(let i=0;i<30;i++){const r=await fetch('/scan');
+      if(r.status===200){const list=await r.json();L.replaceChildren();
+        if(!list.length)wMsg('找不到 WiFi');
+        list.forEach(n=>{const x=document.createElement('button');x.type='button';
+          x.textContent=`${n.s}${n.l?' 🔒':''} ${n.r}`;
+          x.onclick=()=>{$('wSsid').value=n.s;$('wPass').focus();};L.appendChild(x);});
+        return;}
+      await new Promise(z=>setTimeout(z,500));}
+    wMsg('掃描逾時，請再試一次');
+  }catch(e){wMsg('掃描失敗：'+e.message);}
+  finally{b.disabled=false;b.textContent='掃描';}
+};
+pollStatus();pollLog();pollWifi();
 </script></body></html>)HTML";
