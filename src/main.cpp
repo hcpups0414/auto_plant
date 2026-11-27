@@ -26,7 +26,7 @@ struct Config {
   float    mistOffRh      = 65.0f;
   uint32_t mistMaxOnMs    = 5UL * 60 * 1000;  // 霧化連續最長 5 分鐘
   uint32_t mistRestMs     = 60UL * 1000;      // 之後休息 1 分鐘
-  uint32_t mistFreqHz     = 105000;  // 霧化片諧振頻率，實測 105kHz 霧量最好
+  uint32_t mistFreqHz     = 115000;  // 霧化片諧振頻率，實測 105kHz 霧量最好
   uint32_t pumpMaxMs      = 30UL * 1000;      // 馬達單次最長 30 秒
   uint16_t waterThreshMv  = 500;     // 探針電壓高於此值視為有水，需實測調整
 } cfg;
