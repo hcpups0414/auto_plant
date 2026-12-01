@@ -1,5 +1,5 @@
 #include "logger.h"
-#include "netlog.h"
+#include "blelink.h"
 #include <Arduino.h>
 #include <LittleFS.h>
 #include <Preferences.h>
@@ -42,7 +42,7 @@ static void writeLine(const char *msg) {
   // 沒接電腦時不寫序列埠，避免 USB CDC 卡住
   if (Serial) { Serial.print(msg); }
 
-  netLogWrite(head, msg);  // WiFi 即時 log（網頁／telnet）
+  linkLogWrite(head, msg);  // 藍牙即時 log
 
   if (!fsOk) return;
   buf += head;

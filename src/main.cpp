@@ -2,9 +2,10 @@
 // - 等 CH224Q 回報 12V（PD_PG 低）才允許開 LED / 風扇 / 馬達 / 霧化
 // - AHT20 讀溫濕度；水位探針只在量測時通電
 // - 霧化、馬達都要確認有水才能開；馬達有單次最長運轉時間
-// - 自動模式：LED 定亮、依溫濕度開關風扇與霧化
+// - 自動模式：LED／風扇依排程（沒排程時 LED 定亮），太熱太濕時風扇全開，濕度低開霧化
+// - 排程：App 連線時自動對時，見 include/schedule.h
 // - USB 序列埠指令（115200）：輸入 help 看說明
-// - WiFi 即時 log：http://plant.local/ 或 telnet，wifi 指令設定
+// - 藍牙（BLE）控制：web/index.html 用 Chrome 連 plant-XXXX，可看狀態、下指令、即時 log
 // - log 會存在內部 Flash：接 PD 充電器時按 BOOT 跑測試，之後接電腦輸入 log 讀出
 
 #include <Arduino.h>
@@ -12,8 +13,8 @@
 #include <Adafruit_AHTX0.h>
 #include "pins.h"
 #include "logger.h"
-#include "netlog.h"
-#include <WiFi.h>
+#include "blelink.h"
+#include "schedule.h"
 
 // ---------- 可調參數 ----------
 struct Config {
@@ -134,14 +135,18 @@ void readAht() {
 
 // ---------- 自動控制 ----------
 void autoControl() {
-  applyLed(cfg.ledAutoPct);
+  int schLed, schFan;
+  schedActive(schLed, schFan);
+  applyLed(schLed >= 0 ? schLed : cfg.ledAutoPct);
+
+  // 風扇：平常用排程的風速，太熱／太濕時全開（有遲滯）
+  static bool fanHot = false;
+  if (isnan(tempC)) fanHot = false;
+  else if (tempC > cfg.fanOnTempC || rh > cfg.fanOnRh) fanHot = true;
+  else if (tempC < cfg.fanOffTempC && rh < cfg.fanOffRh) fanHot = false;
+  applyFan(fanHot ? 100 : max(schFan, 0));
 
   if (!isnan(tempC)) {
-    bool hot = tempC > cfg.fanOnTempC || rh > cfg.fanOnRh;
-    bool ok  = tempC < cfg.fanOffTempC && rh < cfg.fanOffRh;
-    if (hot) applyFan(100);
-    else if (ok) applyFan(0);
-
     uint32_t now = millis();
     if (mistOn) {
       if (rh > cfg.mistOffRh || now - mistStartMs > cfg.mistMaxOnMs) setMist(false);
@@ -153,7 +158,7 @@ void autoControl() {
   }
 }
 
-// ---------- 網頁狀態 ----------
+// ---------- 藍牙狀態 ----------
 static const char *testStepName() {
   switch (testStep) {
     case TEST_LED:  return "LED";
@@ -168,7 +173,7 @@ String statusJson() {
   uint32_t now = millis();
   uint32_t pumpLeft = pumpOn && now - pumpStartMs < pumpRunMs ? (pumpRunMs - (now - pumpStartMs) + 999) / 1000 : 0;
   String j;
-  j.reserve(400);
+  j.reserve(700);
   j += "{\"pd\":";      j += pdGood ? "true" : "false";
   j += ",\"water\":";   j += waterOk ? "true" : "false";
   j += ",\"waterMv\":"; j += waterMv;
@@ -187,7 +192,10 @@ String statusJson() {
   j += ",\"uptime\":";  j += now / 1000;
   j += ",\"boot\":";    j += logBootNo();
   j += ",\"heap\":";    j += ESP.getFreeHeap();
-  j += ",\"rssi\":";    j += WiFi.status() == WL_CONNECTED ? WiFi.RSSI() : 0;
+  int dow = 0, minute = schedLocalMinute(&dow);
+  j += ",\"clock\":";   j += minute;  // 本地時間（分鐘），-1 = 還沒對時
+  j += ",\"dow\":";     j += dow;     // 0 = 週日
+  j += ",\"sched\":";   j += schedJson();
   j += '}';
   return j;
 }
@@ -270,18 +278,18 @@ void printHelp() {
     "  fan <0-100>       風扇（PWM 25kHz）\n"
     "  mist 0|1          霧化開關（需有水）\n"
     "  freq <Hz>         霧化頻率（100000–120000）\n"
-    "  sweep             104–106kHz 每 0.5kHz 霧化 5 秒，觀察霧量\n"
     "  pump <秒>         抽水 N 秒（最多 30），pump 0 停止\n"
     "  test [秒]         測試：LED 10→100% 各 2 秒，再霧化 N 秒（預設 10，最多 60）\n"
     "                    執行中輸入任何指令即中止\n"
     "  log               印出存在 Flash 的 log\n"
     "  logclear          清除 log\n"
     "  （沒接電腦時：按一下板上 BOOT 鍵 = test，再按一下中止）\n"
-    "  wifi              WiFi 狀態／IP\n"
-    "  wifi <SSID> <密碼> 設定 WiFi（SSID 有空白用 \"雙引號\"）\n"
-    "  wificlear         清除 WiFi 設定\n"
     "  water             立刻量一次水位\n"
     "  thresh <mV>       水位判斷門檻\n"
+    "  time <epoch> [時區分鐘]  對時（App 連線會自動做）\n"
+    "  sched             列出排程；sched clear 清除\n"
+    "  sched set 分鐘,燈,風扇,星期;…\n"
+    "                    整份取代排程（燈／風扇 -1 = 不變，星期 bit0 = 週日、127 = 每天）\n"
     "  off               全部關閉並切到手動");
 }
 
@@ -292,32 +300,25 @@ void setMistFreq(uint32_t hz) {
   ledcWrite(CH_MIST, mistOn ? 128 : 0);
 }
 
-void mistSweep() {
-  readWater();
-  if (!pdGood || !waterOk) { logln("[sweep] 需要 12V 與有水"); return; }
-  autoMode = false;
-  uint32_t keep = cfg.mistFreqHz;
-  for (uint32_t f = 104000; f <= 106000; f += 500) {
-    setMistFreq(f);
-    setMist(true);
-    logf("[sweep] %lu Hz\n", (unsigned long)f);
-    delay(5000);
-  }
-  setMist(false);
-  setMistFreq(keep);
-  logln("[sweep] 完成，用 freq <Hz> 設定霧量最大的頻率");
-}
-
 void handleCommand(String line) {
   line.trim();
   if (!line.length()) return;
-  // wifi 指令含密碼，不寫進 log
-  logf("> %s\n", line.startsWith("wifi ") ? "wifi ****" : line.c_str());
-  if (netHandleCommand(line)) return;
+  logf("> %s\n", line.c_str());
   int sp = line.indexOf(' ');
   String cmd = sp < 0 ? line : line.substring(0, sp);
   long arg = sp < 0 ? -1 : line.substring(sp + 1).toInt();
   cmd.toLowerCase();
+
+  // 對時／排程不打斷測試（App 一連線就會送 time）
+  if (cmd == "time") {
+    String a = sp < 0 ? "" : line.substring(sp + 1);
+    int sp2 = a.indexOf(' ');
+    long epoch = a.toInt();
+    if (epoch <= 0) { logln("用法：time <epoch> [時區分鐘]"); return; }
+    schedSetClock(epoch, sp2 < 0 ? 0 : a.substring(sp2 + 1).toInt());
+    return;
+  }
+  if (cmd == "sched") { schedCommand(sp < 0 ? "" : line.substring(sp + 1)); return; }
 
   if (testStep != TEST_IDLE) testStop("使用者中止");
 
@@ -328,7 +329,6 @@ void handleCommand(String line) {
   else if (cmd == "fan")  { autoMode = false; applyFan(arg); }
   else if (cmd == "mist") { autoMode = false; readWater(); setMist(arg == 1); }
   else if (cmd == "freq" && arg > 0) setMistFreq(arg);
-  else if (cmd == "sweep") mistSweep();
   else if (cmd == "test") testStart(arg > 0 ? arg : 0);
   else if (cmd == "pump") {
     autoMode = false;
@@ -354,7 +354,7 @@ void setup() {
   pinMode(PIN_PD_PG, INPUT);  // 外部 R3 上拉
   analogSetPinAttenuation(PIN_WATER_SENSE, ADC_11db);
 
-  ledcSetup(CH_LED, 2000, 10);           // PT4115 DIM 調光
+  ledcSetup(CH_LED, 25000, 10);          // PT4115 DIM 調光；25kHz 超出人耳範圍（2kHz 時 L1 會叫）
   ledcAttachPin(PIN_LED_PWM, CH_LED);
   ledcSetup(CH_FAN, 25000, 8);           // 風扇 PWM，超出人耳範圍
   ledcAttachPin(PIN_FAN_EN, CH_FAN);
@@ -370,7 +370,8 @@ void setup() {
 
   pinMode(PIN_BOOT_BTN, INPUT_PULLUP);
   logBegin();
-  netBegin();
+  schedBegin();
+  linkBegin();
 
   Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL);
   ahtOk = aht.begin(&Wire);
@@ -424,16 +425,23 @@ void loop() {
     }
   }
 
+  // 排程時間到：手動調整到此為止，切回自動模式（測試中不打斷）
+  if (schedTick() && testStep == TEST_IDLE) {
+    if (!autoMode) logln("[sched] 切回自動模式");
+    autoMode = true;
+    linkStatusNow();
+  }
+
   testUpdate();
   logLoop();
-  netLoop();
+  linkLoop();
   if (autoMode && pdGood) autoControl();
 
   static String buf;
   while (Serial.available()) {
     char c = Serial.read();
     if (c == '\n' || c == '\r') { handleCommand(buf); buf = ""; }
-    else if (buf.length() < 64) buf += c;
+    else if (buf.length() < 400) buf += c;
   }
 
   static uint32_t lastPrint = 0;
