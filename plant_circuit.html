@@ -582,8 +582,21 @@ svg .gnd{stroke:var(--ink);stroke-width:1.6;fill:none}
       <tr><td class="mono">platformio.ini</td><td>ESP32-S3 N16R8 設定：16MB QIO Flash、8MB OPI PSRAM、USB CDC 序列埠、16MB 分割表；函式庫 Adafruit AHTX0</td></tr>
       <tr><td class="mono">include/pins.h</td><td>腳位定義，名稱與原理圖網路一致；LEDC 通道分配</td></tr>
       <tr><td class="mono">src/main.cpp</td><td>主程式：12V 判斷、感測、輸出控制、自動模式、序列埠指令</td></tr>
+      <tr><td class="mono">src/blelink.cpp</td><td>藍牙（BLE）連線：廣播 plant-XXXX，收指令、送即時 log 與狀態</td></tr>
+      <tr><td class="mono">src/logger.cpp</td><td>log 同時寫入 USB 序列埠、內部 Flash 和藍牙</td></tr>
+      <tr><td class="mono">web/index.html</td><td>藍牙控制網頁（Web Bluetooth），不用燒進板子，用 Chrome／Edge 開啟</td></tr>
     </tbody>
   </table></div>
+
+  <h3>藍牙控制</h3>
+  <ol style="margin:0;padding-left:1.4em;display:flex;flex-direction:column;gap:6px;max-width:65ch">
+    <li>板子上電後會廣播藍牙名稱 <code>plant-XXXX</code>（XXXX 每片不同，開機 log 會印出來）。</li>
+    <li>用 Chrome 或 Edge 開 <code>web/index.html</code>，按右上角「連線」，選 <code>plant-XXXX</code>。Windows、macOS、Android 都可以；iPhone 要用 Bluefy 瀏覽器。</li>
+    <li>網頁可看狀態、調 LED／風扇、開霧化、抽水、跑測試，下方 LOG 區可直接打序列埠指令。斷線會自動重連。</li>
+    <li>手機開網頁需要 https，可把 <code>web/index.html</code> 放到 GitHub Pages；電腦直接開本機檔案即可。</li>
+    <li>也可以用 nRF Toolbox、Serial Bluetooth Terminal 等 BLE 終端 App（Nordic UART Service）下文字指令。</li>
+    <li>同一時間只能一台裝置連線。藍牙沒有配對密碼，範圍內（約 10m）的人都能連。</li>
+  </ol>
 
   <h3>燒錄</h3>
   <ol style="margin:0;padding-left:1.4em;display:flex;flex-direction:column;gap:6px;max-width:65ch">
@@ -598,7 +611,7 @@ svg .gnd{stroke:var(--ink);stroke-width:1.6;fill:none}
   <div class="tbl"><table>
     <thead><tr><th>功能</th><th>腳位</th><th>方式</th><th>說明</th></tr></thead>
     <tbody>
-      <tr><td>LED</td><td class="net">IO4</td><td>PWM 2kHz、10 bit</td><td>PT4115 DIM 調光</td></tr>
+      <tr><td>LED</td><td class="net">IO4</td><td>PWM 25kHz、10 bit</td><td>PT4115 DIM 調光，超出人耳範圍（2kHz 時 L1 會發出嗡嗡聲）</td></tr>
       <tr><td>風扇</td><td class="net">IO6</td><td>PWM 25kHz、8 bit</td><td>超出人耳範圍，0–100%</td></tr>
       <tr><td>霧化</td><td class="net">IO7</td><td>PWM 108–110kHz、50%</td><td>只輸出 50% 或 0%，預設 109kHz</td></tr>
       <tr><td>抽水馬達</td><td class="net">IO15</td><td>開／關</td><td>單次最長 30 秒</td></tr>
