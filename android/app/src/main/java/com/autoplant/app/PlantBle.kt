@@ -30,64 +30,84 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.core.content.edit
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
+import java.security.MessageDigest
+import java.util.TimeZone
 import java.util.UUID
 
-/** 一筆排程，對應韌體 SchedEntry（include/schedule.h） */
-data class SchedEntry(
-    val min: Int,   // 一天中的第幾分鐘
-    val led: Int,   // 0–100，-1 = 不變
-    val fan: Int,   // 0–100，-1 = 不變
-    val days: Int,  // bit0 = 週日 … bit6 = 週六
+// ---------- 資料（對應韌體 statusJson() 與 include/schedule.h）----------
+
+/** 燈光排程：start～end 時段內 LED／風扇用設定值（end ≤ start 跨午夜） */
+data class LightRule(
+    val start: Int, val end: Int, val days: Int, val led: Int, val fan: Int, val en: Boolean, val name: String,
 ) {
-    companion object { const val MAX = 16; const val EVERY_DAY = 0x7F }
+    fun fields() = "$start,$end,$days,$led,$fan,${if (en) 1 else 0},${cleanName(name)}"
+    companion object { const val MAX = 8 }
 }
 
-/** 對應韌體 statusJson()（src/main.cpp） */
+/** 抽水排程：start 時開始抽水 dur 分鐘 */
+data class WaterRule(
+    val start: Int, val dur: Int, val days: Int, val pump: Int, val mist: Boolean, val en: Boolean, val name: String,
+) {
+    fun fields() = "$start,$dur,$days,$pump,${if (mist) 1 else 0},${if (en) 1 else 0},${cleanName(name)}"
+    companion object { const val MAX = 8 }
+}
+
+/** 名稱不能有逗號／換行，且最多 30 bytes（UTF-8） */
+fun cleanName(s: String): String {
+    var n = s.replace(Regex("[,;\\r\\n\"]"), " ").trim()
+    while (n.toByteArray().size > 30) n = n.dropLast(1)
+    return n
+}
+
 data class PlantStatus(
+    val fw: String, val id: String, val name: String,
     val pd: Boolean, val water: Boolean, val waterMv: Int, val thresh: Int, val aht: Boolean,
     val temp: Double?, val rh: Double?, val auto: Boolean, val led: Int, val fan: Int,
-    val mist: Boolean, val freq: Int, val pump: Boolean, val pumpLeft: Int, val test: String,
+    val mist: Boolean, val freq: Int, val pump: Int, val pumpLeft: Int, val waterRun: Boolean,
+    val lightIdx: Int, val restore: Boolean, val test: String, val ota: Int,
     val uptime: Long, val boot: Int, val heap: Long,
     val clock: Int,   // 板子的本地時間（分鐘），-1 = 還沒對時
     val dow: Int,     // 0 = 週日
-    val sched: List<SchedEntry>,
 ) {
     companion object {
-        fun parse(s: String): PlantStatus? = try {
-            val o = JSONObject(s)
+        fun from(o: JSONObject): PlantStatus {
             fun d(k: String) = if (o.isNull(k)) null else o.optDouble(k).takeUnless { it.isNaN() }
-            val arr = o.optJSONArray("sched")
-            val sched = (0 until (arr?.length() ?: 0)).mapNotNull { i ->
-                arr!!.optJSONArray(i)?.let { SchedEntry(it.optInt(0), it.optInt(1), it.optInt(2), it.optInt(3)) }
-            }
-            PlantStatus(
-                clock = o.optInt("clock", -1), dow = o.optInt("dow"), sched = sched,
+            return PlantStatus(
+                fw = o.optString("fw", "?"), id = o.optString("id"), name = o.optString("name"),
                 pd = o.optBoolean("pd"), water = o.optBoolean("water"),
                 waterMv = o.optInt("waterMv"), thresh = o.optInt("thresh"), aht = o.optBoolean("aht"),
                 temp = d("temp"), rh = d("rh"), auto = o.optBoolean("auto"),
                 led = o.optInt("led"), fan = o.optInt("fan"), mist = o.optBoolean("mist"),
-                freq = o.optInt("freq"), pump = o.optBoolean("pump"), pumpLeft = o.optInt("pumpLeft"),
-                test = o.optString("test"), uptime = o.optLong("uptime"),
-                boot = o.optInt("boot"), heap = o.optLong("heap"),
+                freq = o.optInt("freq"), pump = o.optInt("pump"), pumpLeft = o.optInt("pumpLeft"),
+                waterRun = o.optBoolean("waterRun"), lightIdx = o.optInt("lightIdx", -2),
+                restore = o.optBoolean("restore"), test = o.optString("test"), ota = o.optInt("ota", -1),
+                uptime = o.optLong("uptime"), boot = o.optInt("boot"), heap = o.optLong("heap"),
+                clock = o.optInt("clock", -1), dow = o.optInt("dow"),
             )
-        } catch (_: Exception) {
-            null
         }
     }
 }
 
 data class FoundDevice(val address: String, val name: String, val rssi: Int)
 
+data class LogLine(val time: Long, val text: String)
+
 enum class ConnState { IDLE, CONNECTING, READY, RETRYING }
+
+sealed interface OtaState {
+    data object Idle : OtaState
+    data object Starting : OtaState
+    data class Sending(val sent: Int, val total: Int) : OtaState
+    data object Verifying : OtaState
+    data object Done : OtaState
+    data class Failed(val why: String) : OtaState
+}
 
 /**
  * 植物燈控制板的 BLE 連線（Nordic UART Service，見 include/blelink.h）
- * - RX 寫指令（一行一個，例如 "led 50"）
- * - TX 通知：log 文字串流（UTF-8，可能切在中文字中間）
- * - STATUS 通知：狀態 JSON，以 \n 結尾，可能被切成好幾段
- *
  * 所有狀態只在主執行緒修改，Compose 直接讀。
  */
 @SuppressLint("MissingPermission") // 呼叫前 UI 已確認權限（hasPermissions）
@@ -97,10 +117,12 @@ class PlantBle(context: Context) {
         val RX: UUID = UUID.fromString("6e400002-b5a3-f393-e0a9-e50e24dcca9e")
         val TX: UUID = UUID.fromString("6e400003-b5a3-f393-e0a9-e50e24dcca9e")
         val ST: UUID = UUID.fromString("6e400004-b5a3-f393-e0a9-e50e24dcca9e")
+        val OTA: UUID = UUID.fromString("6e400005-b5a3-f393-e0a9-e50e24dcca9e")
         private val CCCD: UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
         private const val MAX_LOG_LINES = 3000
         private const val SCAN_MS = 15_000L
         private const val CONNECT_TIMEOUT_MS = 15_000L
+        private const val RSSI_MS = 3_000L
 
         val permissions: Array<String> =
             if (Build.VERSION.SDK_INT >= 31)
@@ -117,16 +139,20 @@ class PlantBle(context: Context) {
     var conn by mutableStateOf(ConnState.IDLE); private set
     var connText by mutableStateOf("未連線"); private set
     var deviceName by mutableStateOf<String?>(null); private set
+    var deviceAddress by mutableStateOf<String?>(null); private set
+    var rssi by mutableStateOf<Int?>(null); private set
     var notice by mutableStateOf<String?>(null)
     var status by mutableStateOf<PlantStatus?>(null); private set
+    var lights by mutableStateOf<List<LightRule>>(emptyList()); private set
+    var waters by mutableStateOf<List<WaterRule>>(emptyList()); private set
     var btOn by mutableStateOf(adapter?.isEnabled == true); private set
     var scanning by mutableStateOf(false); private set
     val found = mutableStateListOf<FoundDevice>()
-    val log = mutableStateListOf<String>()
-    var logPartial by mutableStateOf(""); private set
+    val log = mutableStateListOf<LogLine>()
+    var otaState by mutableStateOf<OtaState>(OtaState.Idle); private set
 
-    val lastAddress: String? get() = prefs.getString("addr", null)
-    val lastName: String? get() = prefs.getString("name", null)
+    var lastAddress by mutableStateOf(prefs.getString("addr", null)); private set
+    var lastName by mutableStateOf(prefs.getString("name", null)); private set
 
     fun hasPermissions() = permissions.all {
         ContextCompat.checkSelfPermission(ctx, it) == PackageManager.PERMISSION_GRANTED
@@ -192,20 +218,38 @@ class PlantBle(context: Context) {
     private var autoTried = false
     private var retry = 0
     private var discovered = false
+    private var mtu = 23
     private var rxChr: BluetoothGattCharacteristic? = null
+    private var otaChr: BluetoothGattCharacteristic? = null
     private val retryTask = Runnable { if (want) open() }
     private val timeoutTask = Runnable { if (conn != ConnState.READY && gatt != null) lost("連線逾時") }
+    private val rssiTask = object : Runnable {
+        override fun run() {
+            if (conn != ConnState.READY) return
+            enqueue { gatt?.readRemoteRssi() == true }
+            main.postDelayed(this, RSSI_MS)
+        }
+    }
+
+    val otaSupported get() = otaChr != null
 
     fun connect(address: String, name: String?) {
         stopScan()
         val dev = try { adapter?.getRemoteDevice(address) } catch (_: Exception) { null } ?: return
         target = dev
         deviceName = name
-        prefs.edit { putString("addr", address).putString("name", name) }
+        deviceAddress = address
+        remember(address, name)
         want = true
         retry = 0
         notice = null
         open()
+    }
+
+    private fun remember(address: String, name: String?) {
+        prefs.edit { putString("addr", address).putString("name", name) }
+        lastAddress = address
+        lastName = name
     }
 
     fun disconnect() {
@@ -217,9 +261,22 @@ class PlantBle(context: Context) {
         setConn(ConnState.IDLE, "未連線")
     }
 
-    /** 板子一次只接受一個連線：App 進背景就放掉，讓網頁或別支手機可以連 */
+    /** 取消配對並移除設備：斷線並忘記上次的裝置 */
+    fun forget() {
+        disconnect()
+        prefs.edit { remove("addr").remove("name") }
+        lastAddress = null
+        lastName = null
+        status = null
+        lights = emptyList()
+        waters = emptyList()
+        deviceName = null
+        deviceAddress = null
+    }
+
+    /** 板子一次只接受一個連線：App 進背景就放掉，讓網頁或別支手機可以連（OTA 中除外） */
     fun pause() {
-        if (!want) return
+        if (!want || otaBusy) return
         disconnect()
         pausedWant = true
     }
@@ -241,16 +298,21 @@ class PlantBle(context: Context) {
         closeGatt()
         val dev = target ?: return
         if (!btOn) { setConn(ConnState.RETRYING, "等待藍牙開啟…"); return }
-        setConn(ConnState.CONNECTING, "連線中 ${deviceName ?: ""}…")
+        setConn(ConnState.CONNECTING, "連線中…")
         discovered = false
+        mtu = 23
         gatt = dev.connectGatt(ctx, false, gattCb, BluetoothDevice.TRANSPORT_LE)
         main.postDelayed(timeoutTask, CONNECT_TIMEOUT_MS)
     }
 
     private fun closeGatt() {
+        main.removeCallbacks(rssiTask)
         rxChr = null
+        otaChr = null
         ops.clear()
         opBusy = false
+        rssi = null
+        if (otaBusy) otaFail("藍牙中斷")
         gatt?.let { try { it.disconnect(); it.close() } catch (_: Exception) {} }
         gatt = null
     }
@@ -261,7 +323,8 @@ class PlantBle(context: Context) {
         if (!want) { setConn(ConnState.IDLE, "未連線"); return }
         val s = minOf(1 + retry++, 5)
         setConn(ConnState.RETRYING, "斷線，$s 秒後重試…")
-        if (retry > 3) notice = "一直連不上：確認板子有電、在藍牙範圍內，且沒有被別的手機或網頁連著。（$why）"
+        if (retry > 3 && otaState !is OtaState.Done)
+            notice = "一直連不上：確認板子有電、在藍牙範圍內，且沒有被別的手機或網頁連著。（$why）"
         main.postDelayed(retryTask, s * 1000L)
     }
 
@@ -271,20 +334,9 @@ class PlantBle(context: Context) {
         main.removeCallbacks(timeoutTask)
         retry = 0
         notice = null
-        setConn(ConnState.READY, deviceName ?: "已連線")
+        setConn(ConnState.READY, "已連線")
         syncClock()  // 板子沒有 RTC，每次連線都用手機時間對時，排程才會準
-    }
-
-    fun syncClock() {
-        val now = System.currentTimeMillis()
-        val tzMin = java.util.TimeZone.getDefault().getOffset(now) / 60_000
-        send("time ${now / 1000} $tzMin")
-    }
-
-    /** 整份排程一次送出（韌體會依時間排序並存進 Flash） */
-    fun saveSchedule(list: List<SchedEntry>) {
-        if (list.isEmpty()) send("sched clear")
-        else send("sched set " + list.take(SchedEntry.MAX).joinToString(";") { "${it.min},${it.led},${it.fan},${it.days}" })
+        main.postDelayed(rssiTask, 500)
     }
 
     // ---------- GATT 操作佇列（一次只能做一件事）----------
@@ -316,24 +368,146 @@ class PlantBle(context: Context) {
         val t = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
         val ok = if (Build.VERSION.SDK_INT >= 33) g.writeCharacteristic(c, data, t) == BluetoothStatusCodes.SUCCESS
         else @Suppress("DEPRECATION") run { c.writeType = t; c.value = data; g.writeCharacteristic(c) }
-        if (!ok) appendLog("[App] 送出失敗\n")
+        if (!ok) {
+            addLog("[App] 送出失敗")
+            if (c.uuid == OTA && otaBusy) otaFail("寫入失敗")
+        }
         return ok
+    }
+
+    // ---------- 示範模式（只在 debug 版：adb shell am start … --ez demo true）----------
+    private var demo = false
+
+    fun startDemo() {
+        demo = true
+        btOn = true
+        deviceName = "龜背芋生態缸"
+        deviceAddress = "A4:C1:38:9B:04:2E"
+        rssi = -52
+        val cal = java.util.Calendar.getInstance()
+        val clock = cal.get(java.util.Calendar.HOUR_OF_DAY) * 60 + cal.get(java.util.Calendar.MINUTE)
+        val dow = cal.get(java.util.Calendar.DAY_OF_WEEK) - 1
+        onStatus(
+            """{"fw":"1.1.0","id":"plant-042A","name":"龜背芋生態缸","pd":true,"water":true,"waterMv":1820,"thresh":500,
+            "aht":true,"temp":25.4,"rh":62.0,"auto":true,"led":75,"fan":45,"mist":false,"freq":105000,"pump":0,"pumpLeft":0,
+            "waterRun":false,"lightIdx":${if (clock in 420 until 1140) 0 else 1},"restore":true,"test":"","ota":-1,"uptime":5400,"boot":12,"heap":180000,
+            "clock":$clock,"dow":$dow,
+            "lightRules":[[420,1140,127,75,45,1,"日間補光模式"],[1140,420,127,0,25,1,"夜間靜音通風"]],
+            "waterRules":[[480,3,127,40,1,1,"定時循環澆灌"],[1080,3,62,40,0,0,"傍晚補水"]]}""".replace("\n", ""),
+        )
+        listOf("=== 植物燈控制板（藍牙），輸入 help 看指令 ===", "[ble] 已連線（MTU 517）",
+            "[time] 已對時", "[sched] 載入燈光 2 筆、抽水 2 筆", "12V:OK  水:有(1820mV)  T:25.4C RH:62.0%  模式:自動")
+            .forEach { addLog(it) }
+        setConn(ConnState.READY, "已連線")
     }
 
     fun send(cmd: String) {
         val c = cmd.trim()
+        if (demo) { if (c.isNotEmpty()) addLog("> $c"); return }
         val rx = rxChr
         if (c.isEmpty() || rx == null || conn != ConnState.READY) return
         val data = (c + "\n").toByteArray(Charsets.UTF_8)
         enqueue { write(rx, data) }
     }
 
+    // ---------- 高階指令 ----------
+    fun syncClock() {
+        val now = System.currentTimeMillis()
+        val tzMin = TimeZone.getDefault().getOffset(now) / 60_000
+        send("time ${now / 1000} $tzMin")
+    }
+
+    fun saveLight(idx: Int, r: LightRule) = send(if (idx < 0) "sched light add ${r.fields()}" else "sched light set $idx ${r.fields()}")
+    fun deleteLight(idx: Int) = send("sched light del $idx")
+    fun enableLight(idx: Int, en: Boolean) = send("sched light en $idx ${if (en) 1 else 0}")
+    fun saveWater(idx: Int, r: WaterRule) = send(if (idx < 0) "sched water add ${r.fields()}" else "sched water set $idx ${r.fields()}")
+    fun deleteWater(idx: Int) = send("sched water del $idx")
+    fun enableWater(idx: Int, en: Boolean) = send("sched water en $idx ${if (en) 1 else 0}")
+
+    fun rename(name: String) {
+        val n = name.replace(Regex("[\\r\\n\"]"), " ").trim()
+        send("name $n")
+        target?.let { remember(it.address, n) }
+        deviceName = n
+    }
+
+    // ---------- OTA ----------
+    private var otaData: ByteArray? = null
+    private var otaPos = 0
+    private var otaMd5 = ""
+    private val otaBusy get() = otaState is OtaState.Starting || otaState is OtaState.Sending || otaState is OtaState.Verifying
+    private val otaStartTimeout = Runnable { if (otaState is OtaState.Starting) otaFail("設備沒有回應") }
+
+    /** 檢查檔案，回傳錯誤訊息；null = 可以升級 */
+    fun otaCheck(data: ByteArray): String? = when {
+        data.size < 1024 -> "檔案太小，不像韌體"
+        data[0] != 0xE9.toByte() -> "不是 ESP32 韌體（.bin 開頭應為 0xE9）"
+        data.size > 6_500_000 -> "檔案超過 OTA 分割區大小"
+        else -> null
+    }
+
+    fun otaStart(data: ByteArray) {
+        if (otaBusy || conn != ConnState.READY) return
+        if (otaChr == null) { otaState = OtaState.Failed("設備韌體不支援 OTA，請先用 USB 燒錄一次新版韌體"); return }
+        otaCheck(data)?.let { otaState = OtaState.Failed(it); return }
+        otaData = data
+        otaPos = 0
+        otaMd5 = MessageDigest.getInstance("MD5").digest(data).joinToString("") { "%02x".format(it) }
+        otaState = OtaState.Starting
+        send("ota begin ${data.size}")
+        main.postDelayed(otaStartTimeout, 10_000)
+    }
+
+    fun otaReset() { if (!otaBusy) otaState = OtaState.Idle }
+
+    fun otaCancel() {
+        if (!otaBusy) { otaState = OtaState.Idle; return }
+        send("ota abort")
+        otaFail("已取消")
+    }
+
+    private fun otaFail(why: String) {
+        main.removeCallbacks(otaStartTimeout)
+        otaData = null
+        otaState = OtaState.Failed(why)
+    }
+
+    private fun otaSendNext() {
+        val data = otaData ?: return
+        val c = otaChr ?: return
+        if (otaPos >= data.size) {
+            otaState = OtaState.Verifying
+            send("ota end $otaMd5")
+            return
+        }
+        val n = minOf(mtu - 3, 500, data.size - otaPos)
+        val chunk = data.copyOfRange(otaPos, otaPos + n)
+        enqueue { write(c, chunk) }
+        otaPos += n
+    }
+
+    /** 從 log 判斷板子的 OTA 進度 */
+    private fun otaOnLog(line: String) {
+        if (!line.startsWith("[ota]")) return
+        when {
+            line.contains("開始接收") && otaState is OtaState.Starting -> {
+                main.removeCallbacks(otaStartTimeout)
+                otaState = OtaState.Sending(0, otaData?.size ?: 0)
+                otaSendNext()
+            }
+            line.contains("完成") -> { otaData = null; otaState = OtaState.Done }
+            line.contains("失敗") || line.contains("無法") || line.contains("中止") ->
+                if (otaBusy) otaFail(line.removePrefix("[ota]").trim())
+        }
+    }
+
+    // ---------- GATT 回呼 ----------
     private val gattCb = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(g: BluetoothGatt, st: Int, newState: Int) {
             main.post {
                 if (g != gatt) return@post
                 if (newState == BluetoothProfile.STATE_CONNECTED && st == BluetoothGatt.GATT_SUCCESS) {
-                    // 韌體設 MTU 517，log 一次可以送比較多
+                    // 韌體設 MTU 517，log 一次可以送比較多，OTA 也快很多
                     if (!g.requestMtu(517)) { discovered = true; g.discoverServices() }
                 } else if (newState == BluetoothProfile.STATE_DISCONNECTED || st != BluetoothGatt.GATT_SUCCESS) {
                     lost("狀態 $st")
@@ -341,9 +515,11 @@ class PlantBle(context: Context) {
             }
         }
 
-        override fun onMtuChanged(g: BluetoothGatt, mtu: Int, st: Int) {
+        override fun onMtuChanged(g: BluetoothGatt, m: Int, st: Int) {
             main.post {
-                if (g != gatt || discovered) return@post
+                if (g != gatt) return@post
+                if (st == BluetoothGatt.GATT_SUCCESS) mtu = m
+                if (discovered) return@post
                 discovered = true
                 g.discoverServices()
             }
@@ -363,9 +539,9 @@ class PlantBle(context: Context) {
                     return@post
                 }
                 rxChr = rx
+                otaChr = svc.getCharacteristic(OTA)
                 resetStreams()
                 log.clear()  // 板子訂閱後會補送最近 4KB 的 log
-                logPartial = ""
                 enqueue { enableNotify(stc) }
                 enqueue { enableNotify(tx) }
                 enqueue { ready(); false }
@@ -379,7 +555,18 @@ class PlantBle(context: Context) {
         override fun onCharacteristicWrite(g: BluetoothGatt, c: BluetoothGattCharacteristic, st: Int) {
             main.post {
                 if (g != gatt) return@post
-                if (st != BluetoothGatt.GATT_SUCCESS) appendLog("[App] 送出失敗（$st）\n")
+                if (c.uuid == OTA && otaState is OtaState.Sending) {
+                    if (st != BluetoothGatt.GATT_SUCCESS) otaFail("寫入失敗（$st）")
+                    else { otaState = OtaState.Sending(otaPos, otaData?.size ?: 0); otaSendNext() }
+                } else if (st != BluetoothGatt.GATT_SUCCESS) addLog("[App] 送出失敗（$st）")
+                nextOp()
+            }
+        }
+
+        override fun onReadRemoteRssi(g: BluetoothGatt, r: Int, st: Int) {
+            main.post {
+                if (g != gatt) return@post
+                if (st == BluetoothGatt.GATT_SUCCESS) rssi = r
                 nextOp()
             }
         }
@@ -399,9 +586,10 @@ class PlantBle(context: Context) {
 
     // ---------- 收資料 ----------
     private var logBytes = ByteArray(0)       // 還沒湊齊的 UTF-8 尾巴
+    private var logPartial = ""
     private val stBuf = ByteArrayOutputStream()
 
-    private fun resetStreams() { logBytes = ByteArray(0); stBuf.reset() }
+    private fun resetStreams() { logBytes = ByteArray(0); logPartial = ""; stBuf.reset() }
 
     private fun onNotify(uuid: UUID, v: ByteArray) {
         when (uuid) {
@@ -413,12 +601,28 @@ class PlantBle(context: Context) {
             }
             ST -> for (x in v) {
                 if (x == '\n'.code.toByte()) {
-                    PlantStatus.parse(stBuf.toString(Charsets.UTF_8.name()))?.let { status = it }
+                    onStatus(stBuf.toString(Charsets.UTF_8.name()))
                     stBuf.reset()
-                } else if (stBuf.size() < 4096) stBuf.write(x.toInt())
+                } else if (stBuf.size() < 8192) stBuf.write(x.toInt())
             }
         }
     }
+
+    private fun onStatus(line: String) {
+        val o = try { JSONObject(line) } catch (_: Exception) { return }
+        val s = PlantStatus.from(o)
+        status = s
+        // 排程清單不是每筆都帶，沒帶就沿用上一份
+        o.optJSONArray("lightRules")?.let { a -> lights = a.rows { LightRule(it.optInt(0), it.optInt(1), it.optInt(2), it.optInt(3), it.optInt(4), it.optInt(5) != 0, it.optString(6)) } }
+        o.optJSONArray("waterRules")?.let { a -> waters = a.rows { WaterRule(it.optInt(0), it.optInt(1), it.optInt(2), it.optInt(3), it.optInt(4) != 0, it.optInt(5) != 0, it.optString(6)) } }
+        if (s.name.isNotEmpty() && s.name != deviceName) {
+            deviceName = s.name
+            target?.let { remember(it.address, s.name) }
+        }
+    }
+
+    private fun <T> JSONArray.rows(f: (JSONArray) -> T): List<T> =
+        (0 until length()).mapNotNull { i -> optJSONArray(i)?.let(f) }
 
     /** 回傳 b 裡完整 UTF-8 字元的結尾位置（最後一個字可能被切一半） */
     private fun utf8Complete(b: ByteArray): Int {
@@ -438,9 +642,14 @@ class PlantBle(context: Context) {
     private fun appendLog(t: String) {
         if (t.isEmpty()) return
         val parts = (logPartial + t).split('\n')
-        if (parts.size > 1) log.addAll(parts.subList(0, parts.size - 1))
+        parts.dropLast(1).forEach { addLog(it) }
         logPartial = parts.last()
+    }
+
+    private fun addLog(line: String) {
+        log.add(LogLine(System.currentTimeMillis(), line))
         if (log.size > MAX_LOG_LINES) log.removeRange(0, log.size - MAX_LOG_LINES * 2 / 3)
+        otaOnLog(line)
     }
 
     fun clearLog() { log.clear(); logPartial = "" }

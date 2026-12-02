@@ -15,5 +15,6 @@ constexpr int PIN_I2C_SCL     = 18;  // I2C_SCL → J6 pin3 → AHT20
 constexpr int CH_LED  = 0;  // timer 0
 constexpr int CH_FAN  = 2;  // timer 1
 constexpr int CH_MIST = 4;  // timer 2
+constexpr int CH_PUMP = 6;  // timer 3
 
 constexpr int PIN_BOOT_BTN    = 0;   // SW2 BOOT 鍵（內部上拉，按下 = 低），開機後可當一般按鍵

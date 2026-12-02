@@ -1,24 +1,28 @@
 #include "blelink.h"
 #include "logger.h"
+#include "ota.h"
 #include <BLEDevice.h>
 #include <BLEServer.h>
 #include <BLE2902.h>
+#include <esp_gap_ble_api.h>
 #include <freertos/queue.h>
 
 void handleCommand(String line);  // main.cpp
 String statusJson();             // main.cpp
+void statusResync();             // main.cpp：下一筆狀態帶完整排程
 
 static const char *SVC_UUID    = "6e400001-b5a3-f393-e0a9-e50e24dcca9e";
 static const char *RX_UUID     = "6e400002-b5a3-f393-e0a9-e50e24dcca9e";
 static const char *TX_UUID     = "6e400003-b5a3-f393-e0a9-e50e24dcca9e";
 static const char *STATUS_UUID = "6e400004-b5a3-f393-e0a9-e50e24dcca9e";
+static const char *OTA_UUID    = "6e400005-b5a3-f393-e0a9-e50e24dcca9e";
 
 constexpr size_t   RING_SIZE        = 4096;       // 訂閱時補送最近的 log
 constexpr size_t   TXQ_MAX          = 16 * 1024;  // 待送 log 上限，超過丟掉最舊的
 constexpr uint32_t STATUS_PERIOD_MS = 1000;
 constexpr int      CHUNKS_PER_LOOP  = 4;          // 每輪最多送幾個通知，避免 BLE 壅塞掉資料
 constexpr uint32_t READV_DELAY_MS   = 500;        // 斷線後等一下再重新廣播
-constexpr size_t   CMD_MAX          = 400;        // sched set 整份排程要一行送完
+constexpr size_t   CMD_MAX          = 200;
 
 struct Cmd { char s[CMD_MAX + 1]; };
 
@@ -77,6 +81,11 @@ class RxCb : public BLECharacteristicCallbacks {
   }
 };
 
+// OTA 資料直接在 BLE 工作寫進 Flash；App 用 write with response，寫完才回應，自然有流量控制
+class OtaCb : public BLECharacteristicCallbacks {
+  void onWrite(BLECharacteristic *c) override { otaWrite(c->getData(), c->getLength()); }
+};
+
 // ---------- log ----------
 static void ringPut(const char *s) {
   for (; *s; s++) ring[ringTotal++ % RING_SIZE] = *s;
@@ -123,21 +132,34 @@ static void onConnected() {
   txq = ""; txqPos = 0; stq = ""; stqPos = 0;
   txWasOn = false;
   logf("[ble] 已連線（MTU %u）\n", mtu);
+  statusResync();
   statusNow = true;
 }
 
 static void onDisconnected() {
   txq = ""; txqPos = 0; stq = ""; stqPos = 0;
   chunk = 20;
+  otaAbort("藍牙斷線");
   logln("[ble] 已斷線，重新廣播");
   readvPending = true;
   readvAtMs = millis() + READV_DELAY_MS;
 }
 
-void linkBegin() {
-  char name[16];
-  snprintf(name, sizeof(name), "plant-%04X", (unsigned)(ESP.getEfuseMac() >> 32) & 0xFFFF);
+const char *linkId() {
+  static char id[16];
+  if (!id[0]) snprintf(id, sizeof(id), "plant-%04X", (unsigned)(ESP.getEfuseMac() >> 32) & 0xFFFF);
+  return id;
+}
 
+void linkSetName(const char *name) {
+  esp_ble_gap_set_device_name(name);
+  if (!connected) {  // 連線中不能廣播，斷線重新廣播時會用新名稱
+    BLEDevice::stopAdvertising();
+    BLEDevice::startAdvertising();
+  }
+}
+
+void linkBegin(const char *name) {
   cmdQ = xQueueCreate(8, sizeof(Cmd));
   BLEDevice::init(name);
   BLEDevice::setMTU(517);
@@ -152,13 +174,16 @@ void linkBegin() {
   txChr->addDescriptor(tx2902 = new BLE2902());
   stChr = svc->createCharacteristic(STATUS_UUID, BLECharacteristic::PROPERTY_NOTIFY);
   stChr->addDescriptor(st2902 = new BLE2902());
+  BLECharacteristic *ota = svc->createCharacteristic(
+      OTA_UUID, BLECharacteristic::PROPERTY_WRITE | BLECharacteristic::PROPERTY_WRITE_NR);
+  ota->setCallbacks(new OtaCb());
   svc->start();
 
   BLEAdvertising *adv = BLEDevice::getAdvertising();
   adv->addServiceUUID(SVC_UUID);
   adv->setScanResponse(true);  // 名稱放在掃描回應，廣播封包放服務 UUID
   BLEDevice::startAdvertising();
-  logf("[ble] 廣播中：%s，用 web/index.html 或 BLE 終端 App 連線\n", name);
+  logf("[ble] 廣播中：%s（%s），用 Android App 或 web/index.html 連線\n", name, linkId());
 }
 
 void linkLoop() {
